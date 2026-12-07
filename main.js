@@ -1,0 +1,215 @@
+// My Hero Ultra Rumble Tracker: desktop app (Electron main process).
+// Everything stays on this PC: matches and portraits are JSON files in the
+// app's data folder, and screenshots are read with on-device OCR.
+const { app, BrowserWindow, ipcMain, Notification, dialog, shell, clipboard, nativeImage, Menu } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const fsp = fs.promises;
+const { execFile } = require('child_process');
+const ocr = require('./ocr');
+
+const MHUR_STEAM_APPID = '1607250';
+const ICON = path.join(__dirname, 'build', 'icon.png');
+
+if (!app.requestSingleInstanceLock()) { app.quit(); return }
+if (app.isPackaged) app.setAppUserModelId('com.mhurtracker.app');
+
+let win = null;
+const userDir = () => app.getPath('userData');
+const dataDir = () => path.join(userDir(), 'data');
+
+/* ---------------- window ---------------- */
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280, height: 900, minWidth: 420, minHeight: 520,
+    backgroundColor: '#ffc81f', title: 'My Hero Ultra Rumble Tracker', icon: ICON,
+    autoHideMenuBar: true, show: false,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false }
+  });
+  win.loadFile(path.join(__dirname, 'app', 'index.html'));
+  win.once('ready-to-show', () => win.show());
+  // Links open in the normal browser; the app window never navigates away.
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' } });
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file:')) { e.preventDefault(); if (/^https?:\/\//.test(url)) shell.openExternal(url) } });
+  win.on('closed', () => { win = null });
+}
+function focusWin() { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus() }
+
+function buildMenu() {
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: 'File', submenu: [
+      { label: 'Open data folder', click: () => shell.openPath(dataDir()) },
+      { type: 'separator' }, { role: 'quit' }] },
+    { role: 'editMenu' },
+    { label: 'View', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] }
+  ]));
+}
+
+/* ---------------- saved data ---------------- */
+const KEYS = ['matches', 'state', 'portraits'];
+const fileOf = k => path.join(dataDir(), k + '.json');
+function readJson(f) { try { return JSON.parse(fs.readFileSync(f, 'utf8')) } catch (e) { return undefined } }
+const chains = {};
+function save(k, v) {
+  const body = JSON.stringify(v);
+  chains[k] = (chains[k] || Promise.resolve()).then(async () => {
+    const f = fileOf(k), tmp = f + '.tmp';
+    await fsp.mkdir(dataDir(), { recursive: true });
+    await fsp.writeFile(tmp, body);
+    try { await fsp.copyFile(f, f + '.bak') } catch (e) { }
+    await fsp.rename(tmp, f);
+  });
+  return chains[k];
+}
+function dailyBackup() {
+  try {
+    const src = fileOf('matches'); if (!fs.existsSync(src)) return;
+    const dir = path.join(userDir(), 'backups'); fs.mkdirSync(dir, { recursive: true });
+    const day = new Date().toISOString().slice(0, 10), dst = path.join(dir, `matches-${day}.json`);
+    if (!fs.existsSync(dst)) fs.copyFileSync(src, dst);
+    const old = fs.readdirSync(dir).filter(n => /^matches-\d{4}-\d\d-\d\d\.json$/.test(n)).sort().reverse().slice(14);
+    for (const n of old) fs.unlinkSync(path.join(dir, n));
+  } catch (e) { console.error('[backup]', e) }
+}
+ipcMain.handle('store:load', () => {
+  const out = {};
+  for (const k of KEYS) { const v = readJson(fileOf(k)); out[k] = v !== undefined ? v : (readJson(fileOf(k) + '.bak') ?? null) }
+  return out;
+});
+ipcMain.handle('store:save', (e, k, v) => { if (!KEYS.includes(k)) throw new Error('bad key'); return save(k, v) });
+
+/* ---------------- notifications ---------------- */
+ipcMain.handle('notify', (e, body) => {
+  if (!Notification.isSupported()) return false;
+  const n = new Notification({ title: 'MHUR Tracker', body: String(body || '').slice(0, 300), icon: ICON });
+  n.on('click', focusWin); n.show(); return true;
+});
+ipcMain.handle('app:focus', () => focusWin());
+
+/* ---------------- screenshots folder ---------------- */
+const IMG = /\.(png|jpe?g|webp)$/i;
+let watch = null;            // { dir, known:Set, timer, busy, missing }
+const allowed = new Set();   // screenshot paths the window may read
+
+async function listImages(dir) {
+  let ents; try { ents = await fsp.readdir(dir, { withFileTypes: true }) } catch (e) { return null }
+  const out = [];
+  for (const e of ents) {
+    if (e.isFile() && IMG.test(e.name)) out.push(path.join(dir, e.name));
+    else if (e.isDirectory() && !/^thumbnails$/i.test(e.name)) {
+      try { for (const f of await fsp.readdir(path.join(dir, e.name), { withFileTypes: true })) if (f.isFile() && IMG.test(f.name)) out.push(path.join(dir, e.name, f.name)) } catch (_) { }
+    }
+  }
+  return out;
+}
+async function settled(f) {
+  let size = -1;
+  for (let i = 0; i < 10; i++) {
+    await new Promise(r => setTimeout(r, 350));
+    let st; try { st = await fsp.stat(f) } catch (e) { return false }
+    if (st.size > 0 && st.size === size) return true;
+    size = st.size;
+  }
+  return size > 0;
+}
+function sendState() { win && win.webContents.send('shots:state', watch ? { dir: watch.dir, missing: watch.missing } : null) }
+async function poll() {
+  if (!watch || watch.busy) return; watch.busy = true; const w = watch;
+  try {
+    const list = await listImages(w.dir);
+    const missing = list === null;
+    if (missing !== w.missing) { w.missing = missing; sendState() }
+    for (const f of list || []) {
+      if (w.known.has(f)) continue;
+      w.known.add(f);
+      if (!(await settled(f)) || watch !== w) continue;
+      allowed.add(f);
+      win && win.webContents.send('shots:new', { path: f, name: path.basename(f) });
+    }
+  } finally { w.busy = false }
+}
+ipcMain.handle('shots:watch', async (e, dir) => {
+  if (watch) { clearInterval(watch.timer); watch = null }
+  if (!dir) { sendState(); return null }
+  dir = path.resolve(dir);
+  const list = await listImages(dir);
+  watch = { dir, known: new Set(list || []), busy: false, missing: list === null };
+  watch.timer = setInterval(poll, 2000);
+  sendState();
+  return { dir, missing: watch.missing };
+});
+ipcMain.handle('shots:read', async (e, f) => {
+  if (!allowed.has(f)) throw new Error('not a watched screenshot');
+  return new Uint8Array(await fsp.readFile(f));
+});
+ipcMain.handle('shots:pick', async (e, start) => {
+  const r = await dialog.showOpenDialog(win, { title: 'Choose your screenshots folder', defaultPath: start || app.getPath('pictures'), properties: ['openDirectory'] });
+  return r.canceled ? null : r.filePaths[0] || null;
+});
+ipcMain.handle('shots:windows', () => {
+  const pics = app.getPath('pictures');
+  for (const d of [path.join(pics, 'Screenshots'), path.join(app.getPath('home'), 'OneDrive', 'Pictures', 'Screenshots')]) if (fs.existsSync(d)) return d;
+  return path.join(pics, 'Screenshots');
+});
+// Steam keeps F12 screenshots in <Steam>\userdata\<account>\760\remote\<game id>\screenshots
+function regSteamPath() {
+  return new Promise(ok => {
+    if (process.platform !== 'win32') return ok(null);
+    execFile('reg', ['query', 'HKCU\\Software\\Valve\\Steam', '/v', 'SteamPath'], { windowsHide: true }, (err, out) => {
+      const m = !err && String(out).match(/SteamPath\s+REG_SZ\s+(.+)/); ok(m ? path.normalize(m[1].trim()) : null);
+    });
+  });
+}
+ipcMain.handle('shots:steam', async () => {
+  const roots = [...new Set([await regSteamPath(), 'C:\\Program Files (x86)\\Steam', 'C:\\Program Files\\Steam'].filter(Boolean))];
+  const found = [];
+  for (const r of roots) {
+    const ud = path.join(r, 'userdata');
+    let users = []; try { users = fs.readdirSync(ud, { withFileTypes: true }).filter(d => d.isDirectory() && /^\d+$/.test(d.name)) } catch (e) { continue }
+    for (const u of users) {
+      const dir = path.join(ud, u.name, '760', 'remote', MHUR_STEAM_APPID, 'screenshots');
+      let rank = 0, exists = false;
+      try { rank = fs.statSync(dir).mtimeMs; exists = true } catch (e) { try { rank = fs.statSync(path.join(ud, u.name)).mtimeMs / 1e3 } catch (_) { } }
+      found.push({ dir, exists, rank });
+    }
+  }
+  found.sort((a, b) => (b.exists - a.exists) || (b.rank - a.rank));
+  return found.length ? { dir: found[0].dir, exists: found[0].exists } : null;
+});
+
+/* ---------------- reading screenshots ---------------- */
+ipcMain.handle('ocr:read', (e, imgs) => ocr.read(path.join(userDir(), 'ocr'), Array.isArray(imgs) ? imgs.slice(0, 12) : []));
+
+/* ---------------- files + clipboard ---------------- */
+ipcMain.handle('file:save', async (e, o) => {
+  const name = String(o && o.name || 'file').replace(/[\\/:*?"<>|]+/g, '-');
+  const where = /\.(png|jpe?g)$/i.test(name) ? 'pictures' : 'documents';
+  const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath(where), name), filters: o.filters || [] });
+  if (r.canceled || !r.filePath) return null;
+  await fsp.writeFile(r.filePath, typeof o.data === 'string' ? o.data : Buffer.from(o.data));
+  return r.filePath;
+});
+ipcMain.handle('file:open', async (e, o) => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: (o && o.filters) || [] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const f = r.filePaths[0], st = await fsp.stat(f);
+  if (st.size > 300 * 1024 * 1024) throw new Error('too big');
+  return { name: path.basename(f), text: await fsp.readFile(f, 'utf8') };
+});
+ipcMain.handle('file:show', (e, f) => { if (typeof f === 'string') shell.showItemInFolder(f) });
+ipcMain.handle('clip:image', (e, png) => { clipboard.writeImage(nativeImage.createFromBuffer(Buffer.from(png))); return true });
+ipcMain.handle('clip:text', (e, t) => { clipboard.writeText(String(t)); return true });
+ipcMain.handle('app:info', () => ({ version: app.getVersion(), dataDir: dataDir() }));
+ipcMain.handle('app:openData', () => shell.openPath(dataDir()));
+
+/* ---------------- lifecycle ---------------- */
+app.on('second-instance', focusWin);
+app.whenReady().then(() => {
+  fs.mkdirSync(dataDir(), { recursive: true });
+  dailyBackup();
+  buildMenu();
+  createWindow();
+  setTimeout(() => ocr.warm(path.join(userDir(), 'ocr')), 4000); // load the reader early so the first read is quick
+});
+app.on('will-quit', () => { ocr.stop() });
+app.on('window-all-closed', () => app.quit());

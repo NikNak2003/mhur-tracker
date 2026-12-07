@@ -1,0 +1,239 @@
+/* Screenshot reader for the MHUR results screen ("Rating" tab).
+   prep(): runs in the app window. Crops the BATTLE and SUPPORT rows and the
+   title out of a screenshot and turns them into clean black-on-white strips.
+   parse(): turns the text read from those strips into stats.
+   Only reads what the results screen already shows the player. */
+(function (root) {
+  // Layout of the Rating tab at 1920x1080. Other 16:9 sizes scale from this;
+  // wider or taller screens use the centred 16:9 area.
+  const REF = {
+    rows: [318, 390, 462, 534, 606, 678, 750, 822], half: 19,
+    battle: [100, 662], support: [757, 1322],
+    title: [880, 1900, 14, 100]
+  };
+  const DARK = 100;      // a pixel is "text" when its brightest channel is under this
+  const OUT = 2;         // strips come out at twice the 1080p size
+
+  function area(w, h) {
+    let bw = w, bh = h, ox = 0, oy = 0;
+    if (w / h > 16 / 9 + 0.01) { bw = h * 16 / 9; ox = (w - bw) / 2 }
+    else if (w / h < 16 / 9 - 0.01) { bh = w * 9 / 16; oy = (h - bh) / 2 }
+    return { s: bh / 1080, ox, oy };
+  }
+
+  // Black text on white, everything else (pink/blue panels, confetti) gone.
+  function mask(id, dark) {
+    const d = id.data, lim = dark || DARK; let n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const v = Math.max(d[i], d[i + 1], d[i + 2]) < lim ? 0 : 255;
+      if (!v) n++;
+      d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
+    }
+    return n;
+  }
+
+  // Erase dark shapes touching the left or right edge: the rounded ends of the
+  // row's border, which otherwise read as "[" or "(" next to the first digit.
+  function clearEdges(id) {
+    const { width: w, height: h, data: d } = id, seen = new Uint8Array(w * h), st = [];
+    const dark = p => d[p * 4] === 0;
+    for (let y = 0; y < h; y++) for (const x of [0, 1, w - 2, w - 1]) { const p = y * w + x; if (dark(p) && !seen[p]) { seen[p] = 1; st.push(p) } }
+    let n = 0;
+    while (st.length) {
+      const p = st.pop(), x = p % w, y = (p - x) / w;
+      d[p * 4] = d[p * 4 + 1] = d[p * 4 + 2] = 255; n++;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const q = ny * w + nx; if (!seen[q] && dark(q)) { seen[q] = 1; st.push(q) }
+      }
+    }
+    return n;
+  }
+
+  function cut(img, A, x0, x1, y0, y1, edges, scale, dark) {
+    const k = scale || OUT;
+    const sx = A.ox + x0 * A.s, sy = A.oy + y0 * A.s, sw = (x1 - x0) * A.s, sh = (y1 - y0) * A.s;
+    const w = Math.round((x1 - x0) * k), h = Math.round((y1 - y0) * k);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+    x.fillStyle = '#fff'; x.fillRect(0, 0, w, h);
+    x.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
+    const id = x.getImageData(0, 0, w, h); let n = mask(id, dark); if (edges) n -= clearEdges(id); x.putImageData(id, 0, 0);
+    return { c, n };
+  }
+
+  function stack(parts) {
+    const pad = 20, gap = 24;
+    const w = Math.max(...parts.map(p => p.width)) + pad * 2;
+    const h = parts.reduce((t, p) => t + p.height, 0) + gap * (parts.length - 1) + pad * 2;
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, w, h);
+    let y = pad; for (const p of parts) { x.drawImage(p, pad, y); y += p.height + gap }
+    return c;
+  }
+
+  const toPng = c => new Promise((ok, no) => c.toBlob(b => b ? b.arrayBuffer().then(a => ok(new Uint8Array(a)), no) : no(new Error('png')), 'image/png'));
+
+  // img: a decoded image (HTMLImageElement or ImageBitmap)
+  // returns { battle, support, title } as PNG bytes (null when a panel looks empty)
+  async function prep(img) {
+    const A = area(img.width, img.height), out = { rows: {} };
+    for (const k of ['battle', 'support']) {
+      const [x0, x1] = REF[k], rows = [];
+      out.rows[k] = [];
+      REF.rows.forEach((y, i) => {
+        const r = cut(img, A, x0, x1, y - REF.half, y + REF.half, true);
+        if (r.n > 200) { rows.push(r.c); out.rows[k].push(i) }
+      });
+      out[k] = rows.length ? await toPng(stack(rows)) : null;
+    }
+    const [tx0, tx1, ty0, ty1] = REF.title, t = cut(img, A, tx0, tx1, ty0, ty1);
+    out.title = t.n > 200 ? await toPng(stack([t.c])) : null;
+    return out;
+  }
+
+  // One BATTLE row cut a few different ways, for a second look when the
+  // damage number and its points don't agree (confetti, odd fonts).
+  const LOOKS = [[1.5, 100], [2, 80], [2.5, 80], [3, 100]];
+  async function rowLooks(img, i) {
+    const A = area(img.width, img.height), [x0, x1] = REF.battle, y = REF.rows[i], out = [];
+    for (const [k, d] of LOOKS) out.push(await toPng(stack([cut(img, A, x0, x1, y - REF.half, y + REF.half, true, k, d).c])));
+    return out;
+  }
+  async function rowPng(img, k, i) {
+    const A = area(img.width, img.height), [x0, x1] = REF[k], y = REF.rows[i];
+    return toPng(stack([cut(img, A, x0, x1, y - REF.half, y + REF.half, true).c]));
+  }
+
+  /* ---------- reading the text ---------- */
+  const digits = s => (s || '').replace(/[^\d]/g, '');
+  const num = s => { const d = digits(s); return d ? Number(d) : null };
+  const nums = s => (s.match(/\d(?:[\d,.]*\d)?/g) || []).map(num).filter(v => v != null);
+  // true when every digit of a appears, in order, inside b (confetti hid some of a)
+  function inside(a, b) {
+    a = String(a); b = String(b); let i = 0;
+    for (const ch of b) if (ch === a[i]) i++;
+    return i === a.length;
+  }
+  const lines = t => (t || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+
+  const okDmg = (d, P) => d != null && P != null && Math.floor(d * 1.5) === P;
+  // "11,611 Damage 17416": label number before "Dam", points after it
+  function damageLine(line) {
+    const l = line.replace(/[‘’'`"“”]/g, '');
+    const m = l.match(/(\d(?:[\d,.]*\d)?)\s*D\s*a\s*m/i);
+    if (!m) return null;
+    const after = nums(l.slice(m.index + m[0].length));
+    return { L: num(m[1]), P: after.length ? after[after.length - 1] : null };
+  }
+  // Decide the damage from one or more reads of the row.
+  // ok: the label and points agree. fixed: a hidden digit was recovered from the points.
+  function settleDamage(pairs) {
+    pairs = pairs.filter(Boolean);
+    const tally = a => { const c = new Map(); for (const v of a) c.set(v, (c.get(v) || 0) + 1); return [...c].sort((x, y) => y[1] - x[1]).map(x => x[0]) };
+    const direct = tally(pairs.filter(p => okDmg(p.L, p.P)).map(p => p.L));
+    if (direct.length) return { v: direct[0], ok: true };
+    const L = tally(pairs.map(p => p.L).filter(v => v != null))[0] ?? null;
+    const Ds = tally(pairs.filter(p => p.P != null && okDmg(Math.ceil(p.P / 1.5), p.P)).map(p => Math.ceil(p.P / 1.5)));
+    const D = Ds.find(d => L == null || (d > L && inside(L, d)));
+    if (D != null) return { v: D, ok: true, fixed: true };
+    return { v: L, ok: false };
+  }
+
+  const CONFETTI = 'Confetti covered part of the damage number, so it was worked out from the points next to it.';
+  function settle(r, pairs) {
+    const d = settleDamage(pairs);
+    r.damage = d.v; r.dmgOk = !!d.ok;
+    r.notes = r.notes.filter(n => n !== CONFETTI); r.check = r.check.filter(k => k !== 'dmg');
+    if (d.fixed) r.notes.push(CONFETTI);
+    if (d.v != null && !d.ok && pairs.some(p => p.P != null)) r.check.push('dmg');
+  }
+  // A second look at the damage row: texts from rowLooks()
+  function recheckDamage(r, texts) {
+    const pairs = [r.dmgRead, ...texts.map(t => lines(t).map(damageLine).find(Boolean))];
+    settle(r, pairs);
+    return r;
+  }
+
+  function parse(t) {
+    const B = lines(t.battle), S = lines(t.support), T = (t.title || '').replace(/\s+/g, ' ').trim();
+    const r = { champion: null, kos: null, damage: null, recovered: null, survived: null, title: T, mode: null, check: [], notes: [], found: 0 };
+
+    const tail = l => { const n = nums(l); return n.length ? n[n.length - 1] : null };
+    for (const [bi, line] of B.entries()) {
+      const l = line.replace(/[‘’'`"“”]/g, '');
+      const pts = tail(l);
+      if (pts != null) r.battleMin = r.battleMin == null ? pts : Math.min(r.battleMin, pts);
+      // a row we can't name whose points look like K.O.s (x1000): maybe a K.O. row confetti covered
+      if (pts && pts % 1000 === 0 && !/ch?amp|ampion|d\s*a\s*m|surv|level|lev|item|acqu|achiev|phase|top|used|assist|\bK\W{0,3}[O0Q]{1,2}\W{0,3}[xX×*]/i.test(l)) r.koLike = true;
+      if (/ch?amp|hampi|ampion/i.test(l)) { r.champion = true; r.found++; continue }
+      const dl = damageLine(l);
+      if (dl && r.damage == null) {
+        r.dmgRead = dl; r.dmgLine = bi; settle(r, [dl]);
+        if (r.damage != null) r.found++;
+        continue;
+      }
+      let m;
+      if (/achiev|assist|phase|top/i.test(l)) continue;
+      m = l.match(/\bK\s*[.,:]?\s*[O0Q]{1,2}\s*[.,:]?\s*[xX×*]\s*(\d{1,2})\b/);
+      if (m && r.kos == null) {
+        const L = Number(m[1]), after = nums(l.slice(m.index + m[0].length)), P = after.length ? after[after.length - 1] : null;
+        let v = L;
+        if (P != null && P % 1000 === 0 && P > 0 && P / 1000 !== L) {
+          const k = P / 1000;
+          if (k > L && inside(L, k)) { v = k; r.notes.push('Confetti covered part of the K.O. number, so it was worked out from the points.') }
+          else r.check.push('kos');
+        }
+        r.kos = v; r.found++; continue;
+      }
+      // "Survived for 18 m 33 s 3339": points are always the seconds x 3
+      if (/surv\w*\s*f?or/i.test(l) && r.survived == null) {
+        m = l.match(/surv\w*\s*f?or\s*(\d{1,2})\s*m\D{0,3}(\d{1,2})/i);
+        const P = pts != null && pts % 3 === 0 && pts >= 30 ? pts / 3 : null;
+        let v = m && Number(m[2]) < 60 ? Number(m[1]) * 60 + Number(m[2]) : null;
+        if (v == null || (P != null && P !== v && P > v && inside(Math.floor(v / 60), Math.floor(P / 60)))) v = P;
+        r.survived = v; r.found++; continue;
+      }
+    }
+
+    for (const line of S) {
+      const l = line.replace(/[‘’'`"“”]/g, '');
+      if (/phase|top|rescu/i.test(l)) continue;
+      if (/cov|vere/i.test(l)) r.recLike = true;
+      // "Teammates Recovered: 812" (confetti can eat letters: "Teammat fFec vered: 132")
+      const m = l.match(/(?:re\s*c\w*|\w*ver\w*)\s*[.:;,]?\s*(?=\d)/i);
+      if (!m || !/tea|mat/i.test(l.slice(0, m.index + 3))) continue;
+      const ns = nums(l.slice(m.index + m[0].length));
+      if (!ns.length) continue;
+      let L = ns[0], P = ns.length > 1 ? ns[ns.length - 1] : null;
+      let v = L;
+      if (P != null && P > L && inside(L, P)) { v = P; r.notes.push('Confetti covered part of the Teammates Recovered number, so it was taken from the points.') }
+      r.recovered = v; r.found++; break;
+    }
+
+    r.battleLines = B.length;
+    if (r.found && r.champion == null) r.champion = false;
+    if (T) {
+      const low = T.toLowerCase();
+      r.mode = /rank/.test(low) ? 'Ranked' : /event|custom|training|tutorial|private|practice/.test(low) ? 'Other' : /team|battle|match|solo|duo|trio/.test(low) ? 'Normal' : null;
+    }
+    return r;
+  }
+
+  // The results only show a K.O. row if you got one, and a Teammates Recovered
+  // row if you healed someone. When the row isn't there, the stat is 0, as long
+  // as the list couldn't have scrolled it out of view (rows are sorted by points).
+  function fillZeros(r, n) {
+    r.zeroed = [];
+    if (!r.found) return r;
+    const full = REF.rows.length;
+    if (r.kos == null && !r.koLike && (n.battle < full || (r.battleMin != null && r.battleMin < 1000))) { r.kos = 0; r.zeroed.push('kos') }
+    if (r.recovered == null && !r.recLike && n.support < full) { r.recovered = 0; r.zeroed.push('recovered') }
+    return r;
+  }
+
+  const api = { fillZeros, prep, parse, rowLooks, rowPng, recheckDamage, damageLine, area, REF };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.MHURReader = api;
+})(typeof window !== 'undefined' ? window : globalThis);

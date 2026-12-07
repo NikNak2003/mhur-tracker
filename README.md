@@ -1,0 +1,225 @@
+<p align="center"><img src="docs/icon.png" width="120" alt="MHUR Tracker icon"></p>
+
+<h1 align="center">My Hero Ultra Rumble Tracker</h1>
+
+<p align="center">
+Per-character career stats for My Hero Ultra Rumble on PC, filled in from your own results screen.<br>
+Press <b>F12</b> at the end of a match and it does the rest.
+</p>
+
+<p align="center">
+<a href="../../releases/latest"><b>⬇ Download for Windows</b></a> · Free · No account · Works offline · Unofficial fan tool
+</p>
+
+![The Tracker tab](docs/tracker.png)
+
+> **Heads up: this app was entirely vibecoded.** I didn't write any of the code by hand. I built it by describing what I wanted to Claude (Anthropic's AI), testing every version in my own matches, and sending back screenshots and feedback until it worked the way I wanted. Claude wrote all of the code, the screenshot reader, the design, the icon and this page. More in [How it was made](#how-it-was-made).
+
+## Contents
+
+- [What it does](#what-it-does)
+- [Download and install](#download-and-install)
+- [Tutorial: your first match](#tutorial-your-first-match)
+- [How the screenshot reading works](#how-the-screenshot-reading-works)
+- [What it tracks](#what-it-tracks)
+- [Your data](#your-data)
+- [Fair play and privacy](#fair-play-and-privacy)
+- [Limitations](#limitations)
+- [Troubleshooting](#troubleshooting)
+- [How it was made](#how-it-was-made)
+- [Building it yourself](#building-it-yourself)
+- [Credits and license](#credits-and-license)
+
+## What it does
+
+My Hero Ultra Rumble only shows your stats for one match at a time. This tracker keeps all of them, per character and battle style, so you can see things like:
+
+- how many hours you've really played each character
+- your win rate, KOs, damage and Teammates Recovered per match, plus your totals and bests
+- your **average time survived** per match for each character
+- which characters you're best on, on a billboard you can rank by any stat
+- a share card with your stats for any character, ready to paste into Discord or Reddit
+
+Logging a match takes about five seconds. Press **F12** on the results screen, check the numbers it filled in, and click **Save**.
+
+## Download and install
+
+1. Go to the [**Releases page**](../../releases/latest) and download **MHUR-Tracker-Setup-x.x.x.exe**.
+2. Run it. Windows will probably show **"Windows protected your PC"**, because the app isn't code-signed (a signing certificate costs hundreds of dollars a year). Click **More info**, then **Run anyway**.
+3. Follow the installer. It adds a **MHUR Tracker** shortcut to your desktop and Start menu.
+
+**You need:**
+
+- Windows 10 or 11 (64-bit)
+- the **Steam** version of My Hero Ultra Rumble
+- the game set to **English** (the reader looks for the English words on the results screen)
+- the **Steam overlay** turned on, which F12 screenshots need
+
+You don't need to install anything else, and the app doesn't need the internet. The installer is about 150 MB because it includes its own text-reading engine and the browser engine the app runs on.
+
+## Tutorial: your first match
+
+### 1. Pick your character
+
+On the **Tracker** tab, click **Pick** (or **Change**) next to "Playing" and choose the character and battle style you're using. The results screen doesn't say who you played, so this is the one thing you set yourself. Change it whenever you switch characters.
+
+### 2. Turn on auto screenshots
+
+In the **Results screenshot** box, click **Turn on auto screenshots**. The tracker finds the folder where Steam saves your My Hero Ultra Rumble screenshots on its own. If you've never pressed F12 in the game before, that folder doesn't exist yet, and the tracker starts watching as soon as your first screenshot creates it.
+
+You only do this once.
+
+### 3. Play, then press F12 on the Rating tab
+
+When the match ends, go to the **Rating** tab of the results screen (the one with the BATTLE and SUPPORT panels) and press **F12**. Leave the tracker open in the background; minimized is fine.
+
+![What the reader looks at on the results screen](docs/what-it-reads.png)
+
+> **Laptop tip:** on many laptops, F12 shares a key with something else (like END) and needs **Fn** held down. Press **Fn + F12**, turn on Fn lock (often **Fn + Esc**), or pick a different screenshot key in Steam under **Settings > In Game**.
+
+### 4. Check the numbers and save
+
+A couple of seconds later you get a Windows notification, and the tracker opens the match with everything filled in: champion or not, KOs, damage, Teammates Recovered, match time, and Normal or Ranked. Everything it filled in is **highlighted**, so glance over it, fix anything that's off, and click **Save match**.
+
+<img src="docs/log.png" width="640" alt="The log window after reading a screenshot">
+
+### 5. Look at your stats
+
+The **Career** section ranks your characters on a billboard. Use **Rank by** to sort by time played, average time survived, win rate, KOs, damage or Teammates Recovered.
+
+![Career billboard and character card](docs/career.png)
+
+Click **Open full character page** for everything about one character: totals, averages, bests, your last 20 results, a KOs-per-match chart, a per-mode breakdown and your 10 most recent matches (every match still counts in the stats).
+
+![A character page](docs/character.png)
+
+The **Characters** tab shows the whole roster, with your time and matches on each one.
+
+![The Characters tab](docs/characters.png)
+
+On any character page, **Share stats card** makes an image like this one. Copy it straight to the clipboard or save it as a PNG.
+
+![A share card](docs/share-card.png)
+
+### Other ways to log a match
+
+- **Paste or drop a screenshot:** press **Ctrl+V** in the tracker, drop an image onto the Results screenshot box, or click **Choose screenshot**. It needs to be a full-screen screenshot.
+- **By hand:** click **Log a match** and type the numbers in. Without a screenshot, the match time starts as your average, and you can type the real time over it.
+- **Fix a mistake:** every match has **Edit** and **Delete** in its history list and on the Last match card.
+
+## How the screenshot reading works
+
+![How a match gets logged](docs/how-it-works.png)
+
+There's no chatbot or online service involved. Everything happens on your PC:
+
+1. **Find the rows.** The Rating tab always uses the same layout, so the tracker knows where the BATTLE and SUPPORT rows are. It scales that layout to 1080p, 1440p, 4K and ultrawide screens.
+2. **Clean them up.** It cuts out each row and turns the dark text black and everything else white, which removes the colored panels and most of the confetti.
+3. **Read the text.** [Tesseract](https://github.com/tesseract-ocr/tesseract), an open-source OCR engine that's been around for decades, turns the cleaned-up rows into text. It's the same kind of technology that turns a scanned page into text you can copy.
+4. **Apply simple rules.** The number before "Damage" is your damage, the number after "K.O. x" is your KOs, "Champion!!!" means you won, "Teammates Recovered: 812" is your healing, and "Survived for 18 m 33 s" is your match time. The title tells it Normal or Ranked.
+5. **Double-check with the points column.** The game's points follow fixed formulas: damage points are damage × 1.5, KO points are KOs × 1000, and survival points are seconds × 3. When confetti hides a digit (like "4,146 Damage" when it was really 14,146), the tracker works out the real number from the points. If the number and its points still don't agree, it takes a second look at that row and tells you to double-check it.
+6. **Fill in zeros.** The results only show a K.O. row if you got a K.O., and a Teammates Recovered row if you healed someone. When those rows aren't there, the tracker sets them to 0. The exception is when the list on screen is full and the row might just be scrolled out of view.
+
+## What it tracks
+
+| Stat | Where it comes from |
+|---|---|
+| Champion | the "Champion!!!" row |
+| KOs | "K.O. x11" |
+| Damage dealt | "11,611 Damage" |
+| Teammates Recovered | "Teammates Recovered: 812" (HP you healed for your team) |
+| Match time | "Survived for 18 m 33 s". This pauses while you're K.O.'d and waiting for a revive, so it's exactly how long you played the character. |
+| Mode | the title: Ranked, or Normal |
+
+From those, each character gets time played, average time survived, matches, champion wins, win rate, KOs, damage and Teammates Recovered per match (with totals and bests), your last 20 results and a breakdown by mode.
+
+**Not tracked:** anything the results screen doesn't show. That includes teammates revived (the game doesn't list it per match) and your placement.
+
+## Your data
+
+- Everything is saved on your PC in `%APPDATA%\My Hero Ultra Rumble Tracker\data`. You can open it from **File > Open data folder** (press **Alt** to show the menu bar).
+- A copy of your matches is saved every day, and the last 14 days are kept in the `backups` folder next to it.
+- **Save backup file** writes one file with every match, portrait and added character. **Import backup or CSV** reads it back in, on the same PC or another one, and skips matches that are already there. That's also how you move to a new PC.
+- **Save matches as CSV** exports a spreadsheet you can open in Excel or Google Sheets.
+- **Clear all data** deletes your matches but keeps your portraits and added characters. You get a few seconds to undo it.
+- **Portraits:** every character starts with a picture. Click a character's picture on their page to swap in your own, remove it, or go back to the original.
+- **Missing a character?** New characters and battle styles can be added from the character picker.
+
+## Fair play and privacy
+
+- The tracker never touches the game: no memory reading, no game files, no network traffic, no overlay or injection.
+- It only reads screenshots you take yourself, and only from My Hero Ultra Rumble's screenshot folder (or a folder you choose), and only while the tracker is open.
+- Nothing is uploaded. No account, no ads, no tracking. It works with the internet off.
+- It doesn't give you any information during a match. It only records what the results screen already showed you.
+
+This is an unofficial fan project and isn't endorsed by Bandai Namco or Byking. It doesn't interact with the game in any way, but use it at your own discretion.
+
+## Limitations
+
+- **Windows and Steam only.** There's no console, Mac or Epic version.
+- **English only.** The reader looks for the English words on the results screen.
+- **Full-screen screenshots only.** A cropped snip won't read. Steam's F12 or Win+Print Screen both work.
+- **You pick the character.** The results screen doesn't show who you played.
+- **8 rows at a time.** The BATTLE and SUPPORT lists show 8 rows. If a stat's row is scrolled out of view, the tracker leaves it blank for you to fill in instead of guessing.
+- **It can misread.** It's right almost every time in testing, but always glance at the highlighted numbers before saving. When it's unsure, it says so.
+- **Tested screen sizes:** 1080p, 1440p, 4K and ultrawide screenshots, plus a laptop screen. Other shapes should work, but if yours doesn't, please open an issue with a screenshot.
+- **No sync.** Each PC keeps its own stats. Use **Save backup file** and **Import** to move them.
+- **The tracker has to be open** to catch F12 screenshots. Screenshots taken while it was closed can still be pasted in or chosen later.
+- **Not code-signed,** so Windows shows a warning when you install it, and some antivirus programs can be extra cautious with new, unsigned apps.
+
+## Troubleshooting
+
+**F12 doesn't take a screenshot.**
+The Steam overlay has to be on: Steam > Settings > In Game > Enable the Steam Overlay while in-game. On a laptop, try **Fn + F12** (see the laptop tip above).
+
+**The tracker doesn't react when I press F12.**
+Check that **Auto screenshots** says "On" and that the tracker is open. If you use a different screenshot app, click **Change folder** and choose where it saves.
+
+**"Couldn't find the stats in that image."**
+Make sure the screenshot is full screen, on the **Rating** tab, with the game in English. If it still won't read, open an issue and attach the screenshot.
+
+**A number came out wrong.**
+Fix it before you click Save, or use **Edit** on the match later. If it happens a lot on your setup, please open an issue with the screenshot so the reader can be improved.
+
+**My antivirus flagged the installer.**
+New apps that aren't code-signed sometimes get flagged. All the code is in this repo if you want to check it, or build it yourself (see below).
+
+## How it was made
+
+This whole project was **vibecoded**: I'm a My Hero Ultra Rumble player, not the one who wrote the code. Everything was built in conversations with **Claude**, Anthropic's AI. My part was the idea, deciding what it should and shouldn't do, testing every version in real matches, and sending screenshots and feedback.
+
+How it came together:
+
+1. **A web app inside Claude.** The first version ran as a page inside Claude, with Claude itself reading the results screenshots. That's where the design, the billboard, the character pages, the share card and the comic-style background came from.
+2. **Real results screens.** I sent in my own results screenshots, and Claude worked out how the game lays them out, including the points formulas used to catch confetti covering a digit.
+3. **A standalone Windows app.** To make it something anyone could download, Claude rebuilt it as a desktop app that doesn't need Claude or the internet. Screenshot reading moved to Tesseract on your own PC, and Claude tested the reader against my screenshots at 1080p, 1440p, 4K, ultrawide and as JPGs.
+4. **Playtesting.** We dropped the original match timer once we realized the "Survived for" line already measures how long you played. We also added automatic zeros for rows the game leaves out, and the average time survived stat.
+
+**Built with:** [Electron](https://www.electronjs.org/) (desktop app shell), [Tesseract.js](https://github.com/naptha/tesseract.js) (on-device text reading), plain HTML, CSS and JavaScript (no framework), [Fontsource](https://fontsource.org/) fonts (Bangers, Barlow and Lilita One), and [electron-builder](https://www.electron.build/) for the installer.
+
+## Building it yourself
+
+You only need this if you want to change the code. To just use the app, download the installer from [Releases](../../releases/latest).
+
+1. Install [Node.js LTS](https://nodejs.org).
+2. Download or clone this repo.
+3. Double-click **Start.bat** (or run `npm install` then `npm start`) to run the app.
+4. Double-click **Build installer.bat** (or run `npm run dist`) to make the installer in the `dist` folder.
+
+| File | What it does |
+|---|---|
+| `main.js` | The app shell: window, saving files, notifications, watching the screenshots folder, running OCR |
+| `preload.js` | The small, fixed set of things the app window is allowed to ask for |
+| `ocr.js` | Runs Tesseract on the cleaned-up screenshot rows |
+| `app/index.html`, `app/app.js` | The tracker itself |
+| `app/read.js` | Finds the BATTLE and SUPPORT rows in a results screenshot and turns the text into stats |
+| `app/portraits.js` | The built-in character pictures |
+
+## Credits and license
+
+- Code: [MIT License](LICENSE).
+- Fonts: Bangers, Barlow and Lilita One, under the SIL Open Font License.
+- Text reading: Tesseract.js (Apache 2.0).
+- MY HERO ULTRA RUMBLE and its characters belong to their owners (Bandai Namco, Byking, and the creators of My Hero Academia). This project isn't affiliated with or endorsed by them. The built-in portraits are cropped from the game and all live in one file, `app/portraits.js`; they'll be removed if the rights holders ask.
+
+Found a bug or have an idea? [Open an issue](../../issues), and attach a screenshot if it's about reading the results screen.

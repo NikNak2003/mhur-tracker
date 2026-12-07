@@ -1,0 +1,56 @@
+{
+  "name": "mhur-tracker",
+  "productName": "My Hero Ultra Rumble Tracker",
+  "version": "1.2.0",
+  "description": "Per-character career stats for My Hero Ultra Rumble, read from your own results screen.",
+  "main": "main.js",
+  "author": "Nick",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis",
+    "pack": "electron-builder --win dir"
+  },
+  "dependencies": {
+    "@fontsource/bangers": "^5.0.0",
+    "@fontsource/barlow": "^5.0.0",
+    "@fontsource/lilita-one": "^5.0.0",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "electron": "^45.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.mhurtracker.app",
+    "productName": "My Hero Ultra Rumble Tracker",
+    "asar": false,
+    "files": [
+      "main.js",
+      "preload.js",
+      "ocr.js",
+      "app/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "MHUR Tracker",
+      "artifactName": "MHUR-Tracker-Setup-${version}.${ext}"
+    }
+  }
+}
