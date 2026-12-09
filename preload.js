@@ -18,6 +18,13 @@ contextBridge.exposeInMainWorld('mhur', {
     onState: cb => on('shots:state', cb)
   },
   ocr: images => call('ocr:read', images),
+  cap: {
+    list: () => call('cap:list'),
+    find: want => call('cap:find', want),
+    use: id => call('cap:use', id),
+    cpu: () => call('app:cpu')
+  },
+  attention: on => call('app:attention', on),
   saveFile: o => call('file:save', o),
   openFile: o => call('file:open', o),
   showFile: p => call('file:show', p),

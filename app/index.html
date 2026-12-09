@@ -118,13 +118,17 @@ main>.band:last-child{padding-bottom:clamp(28px,4vw,52px)}
 #autoBox{border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px;background:var(--bg)}#autoBox[hidden]{display:none}
 #autoBox code{font-size:13px;background:var(--panel2);padding:1px 6px;border-radius:6px;overflow-wrap:anywhere}
 #autoBox .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}#autoBox .on{color:var(--su);font-weight:700}
+.pulse{display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin:0 7px 1px 1px;animation:pulse 1.6s ease-in-out infinite}@keyframes pulse{50%{opacity:.25}}
+.queue{border:2px solid #ffd60a;border-radius:14px;padding:12px 14px;margin:0 0 14px;display:flex;flex-direction:column;gap:8px;background:rgba(255,214,10,.06)}.queue .qh{margin:0;font-size:14px}.queue .qi{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.queue .qt{flex:1;min-width:220px;font-size:14px}.chk{display:flex;gap:8px;align-items:center;font-size:13px;cursor:pointer}
+.detBox{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:10px;margin-top:4px}.beta{display:inline-block;background:#ffd60a;color:#111;border-radius:6px;padding:1px 7px;font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;margin-left:6px;vertical-align:1px}
 @media(max-width:820px){.mt{grid-template-columns:minmax(0,1fr)}}
 </style>
 <div class="wrap mt">
   <div class="lastm" id="lastBox" hidden></div>
   <div class="clockp" id="clockp">
     <div class="who"><span id="whoPt"></span><span class="mute">Playing</span><b id="whoName">Pick a character</b><span id="whoRole"></span><button class="link" id="whoChange" type="button">Pick</button></div>
-    <ol class="steps" id="steps"></ol>
+    <div id="queue" class="queue" hidden></div>
+<ol class="steps" id="steps"></ol>
     <div class="acts" id="acts"><button class="btn pri big" type="button" data-a="manual">Log a match</button></div>
     <p id="keys" class="sm mute"></p>
   </div>

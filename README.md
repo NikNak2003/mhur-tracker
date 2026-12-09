@@ -4,7 +4,7 @@
 
 <p align="center">
 Per-character career stats for My Hero Ultra Rumble on PC, filled in from your own results screen.<br>
-Press <b>F12</b> at the end of a match and it does the rest.
+Turn on <b>auto-detect</b> and it logs your matches by itself, or press <b>F12</b> at the end of a match.
 </p>
 
 <p align="center">
@@ -17,6 +17,7 @@ Press <b>F12</b> at the end of a match and it does the rest.
 
 ## Contents
 
+- [What's new in 1.3.0](#whats-new-in-130)
 - [What it does](#what-it-does)
 - [Download and install](#download-and-install)
 - [Tutorial: your first match](#tutorial-your-first-match)
@@ -30,6 +31,15 @@ Press <b>F12</b> at the end of a match and it does the rest.
 - [Building it yourself](#building-it-yourself)
 - [Credits and license](#credits-and-license)
 
+## What's new in 1.3.0
+
+- **Auto-detect results (beta):** no more F12. The tracker spots the results screen by itself and reads your stats. F12 still works if you prefer it.
+- **Saves on its own when it's sure:** if every number matches the points the game gives for it, the match saves quietly, with no notification.
+- **A "to check" list when it isn't sure:** you get one notification and the taskbar icon flashes. Check or discard those matches whenever you like.
+- **Handles confetti:** after a win, it keeps looking for a few extra seconds until every number is confirmed.
+- **One match, one entry:** staying on the results screen, flipping to Missions and back, or also pressing F12 never logs a match twice.
+- **Share card fix:** long battle style names like Thousand-Hand Break no longer run into the divider.
+
 ## What it does
 
 My Hero Ultra Rumble only shows your stats for one match at a time. This tracker keeps all of them, per character and battle style, so you can see things like:
@@ -40,7 +50,7 @@ My Hero Ultra Rumble only shows your stats for one match at a time. This tracker
 - which characters you're best on, on a billboard you can rank by any stat
 - a share card with your stats for any character, ready to paste into Discord or Reddit
 
-Logging a match takes about five seconds. Press **F12** on the results screen, check the numbers it filled in, and click **Save**.
+With **auto-detect (beta)** on, you don't have to do anything: stay on the results screen for a few seconds and the match saves itself. Prefer to stay in control? Press **F12** on the results screen instead, check the numbers it filled in, and click **Save**.
 
 ## Download and install
 
@@ -53,7 +63,8 @@ Logging a match takes about five seconds. Press **F12** on the results screen, c
 - Windows 10 or 11 (64-bit)
 - the **Steam** version of My Hero Ultra Rumble
 - the game set to **English** (the reader looks for the English words on the results screen)
-- the **Steam overlay** turned on, which F12 screenshots need
+- for auto-detect: the game in **borderless** or **windowed** mode if true full screen shows up blank to the tracker
+- for F12 screenshots: the **Steam overlay** turned on
 
 You don't need to install anything else, and the app doesn't need the internet. The installer is about 150 MB because it includes its own text-reading engine and the browser engine the app runs on.
 
@@ -63,25 +74,31 @@ You don't need to install anything else, and the app doesn't need the internet. 
 
 On the **Tracker** tab, click **Pick** (or **Change**) next to "Playing" and choose the character and battle style you're using. The results screen doesn't say who you played, so this is the one thing you set yourself. Change it whenever you switch characters.
 
-### 2. Turn on auto screenshots
+### 2. Turn on auto-detect (beta)
 
-In the **Results screenshot** box, click **Turn on auto screenshots**. The tracker finds the folder where Steam saves your My Hero Ultra Rumble screenshots on its own. If you've never pressed F12 in the game before, that folder doesn't exist yet, and the tracker starts watching as soon as your first screenshot creates it.
+In the **Results screenshot** box, under **Auto-detect results**, click **Try auto-detect**. It finds the game's window by itself once the game is running. If it keeps saying "Looking for the game" while the game is open, click **Pick the game window** and choose it (the game's window is called **MHUR**). It remembers your choice.
 
-You only do this once.
+Leave **Save automatically when the numbers check out** ticked. You only do this once.
 
-### 3. Play, then press F12 on the Rating tab
+<img src="docs/auto-detect.png" width="760" alt="The Tracker tab with auto-detect scanning for the results screen and one match to check">
 
-When the match ends, go to the **Rating** tab of the results screen (the one with the BATTLE and SUPPORT panels) and press **F12**. Leave the tracker open in the background; minimized is fine.
+### 3. Play, then stay on the Rating tab for a few seconds
+
+When the match ends, stay on the **Rating** tab of the results screen (the one with the BATTLE and SUPPORT panels) for a few seconds. The tracker spots it, reads your stats and saves the match on its own. After a win, confetti can make it take a few extra seconds. Leave the tracker open in the background; minimized is fine.
 
 ![What the reader looks at on the results screen](docs/what-it-reads.png)
 
-> **Laptop tip:** on many laptops, F12 shares a key with something else (like END) and needs **Fn** held down. Press **Fn + F12**, turn on Fn lock (often **Fn + Esc**), or pick a different screenshot key in Steam under **Settings > In Game**.
+### 4. Check anything it wasn't sure about
 
-### 4. Check the numbers and save
-
-A couple of seconds later you get a Windows notification, and the tracker opens the match with everything filled in: champion or not, KOs, damage, Teammates Recovered, match time, and Normal or Ranked. Everything it filled in is **highlighted**, so glance over it, fix anything that's off, and click **Save match**.
+The tracker only saves a match by itself when every number matches the points the game gives for it. If confetti or anything else stopped it from confirming a number, it doesn't guess. You get one Windows notification, the tracker's taskbar icon flashes, and the match waits in a **to check** list on the Tracker tab. Click **Check**, look over the **highlighted** numbers, fix anything that's off, and click **Save match**. Or click **Discard**.
 
 <img src="docs/log.png" width="640" alt="The log window after reading a screenshot">
+
+### Prefer F12?
+
+Click **Turn on auto screenshots** instead. The tracker finds the folder where Steam saves your My Hero Ultra Rumble screenshots by itself. Then press **F12** on the Rating tab at the end of each match. A couple of seconds later you get a notification and the match opens filled in for you to check and save. You can also untick **Save automatically** to have auto-detect open every match for you to confirm the same way.
+
+> **Laptop tip:** on many laptops, F12 shares a key with something else (like END) and needs **Fn** held down. Press **Fn + F12**, turn on Fn lock (often **Fn + Esc**), or pick a different screenshot key in Steam under **Settings > In Game**.
 
 ### 5. Look at your stats
 
@@ -120,6 +137,14 @@ There's no chatbot or online service involved. Everything happens on your PC:
 5. **Double-check with the points column.** The game's points follow fixed formulas: damage points are damage × 1.5, KO points are KOs × 1000, and survival points are seconds × 3. When confetti hides a digit (like "4,146 Damage" when it was really 14,146), the tracker works out the real number from the points. If the number and its points still don't agree, it takes a second look at that row and tells you to double-check it.
 6. **Fill in zeros.** The results only show a K.O. row if you got a K.O., and a Teammates Recovered row if you healed someone. When those rows aren't there, the tracker sets them to 0. The exception is when the list on screen is full and the row might just be scrolled out of view.
 
+### How auto-detect works (beta)
+
+1. **It looks at the game window once a second,** the same way Discord screen sharing does. It doesn't take screenshots: each picture stays in memory for a moment and is never saved.
+2. **It checks 8 color spots** that only the results screen's Rating tab has: the BATTLE and SUPPORT panels and headers, the Rating tab and the yellow background. That takes about a thousandth of a second. In testing, the whole tracker used well under 1% of the CPU.
+3. **When it finds the results screen,** it reads it the same way as a screenshot (above).
+4. **It only saves by itself when it's sure.** Every number has to match its points: damage × 1.5, KOs × 1000, seconds × 3, and Teammates Recovered equal to its points. After a win, confetti can hide some of those, so it keeps looking at just those rows once a second, for up to 15 seconds, until each one has been seen clearly. Anything it can't confirm goes to the to-check list instead.
+5. **It reads each match once.** It doesn't look for new results until the results screen has been gone for a few seconds, and it skips results that match a match you already have.
+
 ## What it tracks
 
 | Stat | Where it comes from |
@@ -148,26 +173,37 @@ From those, each character gets time played, average time survived, matches, cha
 ## Fair play and privacy
 
 - The tracker never touches the game: no memory reading, no game files, no network traffic, no overlay or injection.
-- It only reads screenshots you take yourself, and only from My Hero Ultra Rumble's screenshot folder (or a folder you choose), and only while the tracker is open.
+- It only reads your results screen, and only while the tracker is open. With F12, that's screenshots you take yourself, from My Hero Ultra Rumble's screenshot folder (or a folder you choose). With auto-detect on, it looks at the game's window once a second, the same way screen sharing works. Those pictures stay in memory for a moment and are never saved.
 - Nothing is uploaded. No account, no ads, no tracking. It works with the internet off.
 - It doesn't give you any information during a match. It only records what the results screen already showed you.
 
-This is an unofficial fan project and isn't endorsed by Bandai Namco or Byking. It doesn't interact with the game in any way, but use it at your own discretion.
+This is an unofficial fan project and isn't endorsed by Bandai Namco or Byking. It doesn't interact with the game in any way; auto-detect only looks at what's already on your screen. Use it at your own discretion.
 
 ## Limitations
 
 - **Windows and Steam only.** There's no console, Mac or Epic version.
 - **English only.** The reader looks for the English words on the results screen.
+- **Auto-detect is in beta.** It has been tested in real matches, but on one PC so far. If it misses results screens or reads something wrong on your setup, please open an issue.
+- **Auto-detect needs to see the game.** If the game runs in true full screen and the tracker says the window looks blank, switch the game to borderless or windowed mode.
 - **Full-screen screenshots only.** A cropped snip won't read. Steam's F12 or Win+Print Screen both work.
 - **You pick the character.** The results screen doesn't show who you played.
 - **8 rows at a time.** The BATTLE and SUPPORT lists show 8 rows. If a stat's row is scrolled out of view, the tracker leaves it blank for you to fill in instead of guessing.
-- **It can misread.** It's right almost every time in testing, but always glance at the highlighted numbers before saving. When it's unsure, it says so.
+- **It can misread.** Auto-detect only saves on its own when every number matches its points; otherwise it asks you. When you check a match yourself (or use F12), glance at the highlighted numbers before saving.
 - **Tested screen sizes:** 1080p, 1440p, 4K and ultrawide screenshots, plus a laptop screen. Other shapes should work, but if yours doesn't, please open an issue with a screenshot.
 - **No sync.** Each PC keeps its own stats. Use **Save backup file** and **Import** to move them.
-- **The tracker has to be open** to catch F12 screenshots. Screenshots taken while it was closed can still be pasted in or chosen later.
+- **The tracker has to be open** for auto-detect and to catch F12 screenshots. Screenshots taken while it was closed can still be pasted in or chosen later.
 - **Not code-signed,** so Windows shows a warning when you install it, and some antivirus programs can be extra cautious with new, unsigned apps.
 
 ## Troubleshooting
+
+**Auto-detect keeps saying "Looking for the game".**
+Make sure the game is running, then click **Pick the game window** and choose **MHUR**.
+
+**Auto-detect says the game window looks blank.**
+The game is probably in a full screen mode the tracker can't see. Switch it to borderless or windowed in the game's display settings.
+
+**A match went to the "to check" list.**
+That's normal now and then, usually after a win when confetti hid some numbers. Click **Check**, look over the highlighted numbers and save. Staying on the Rating tab a few seconds longer gives it more chances to confirm everything.
 
 **F12 doesn't take a screenshot.**
 The Steam overlay has to be on: Steam > Settings > In Game > Enable the Steam Overlay while in-game. On a laptop, try **Fn + F12** (see the laptop tip above).
@@ -194,6 +230,7 @@ How it came together:
 2. **Real results screens.** I sent in my own results screenshots, and Claude worked out how the game lays them out, including the points formulas used to catch confetti covering a digit.
 3. **A standalone Windows app.** To make it something anyone could download, Claude rebuilt it as a desktop app that doesn't need Claude or the internet. Screenshot reading moved to Tesseract on your own PC, and Claude tested the reader against my screenshots at 1080p, 1440p, 4K, ultrawide and as JPGs.
 4. **Playtesting.** We dropped the original match timer once we realized the "Survived for" line already measures how long you played. We also added automatic zeros for rows the game leaves out, and the average time survived stat.
+5. **Auto-detect.** A commenter asked why it couldn't just watch the game window instead of waiting for F12. Claude built it as a test copy, I played matches with it, and we tuned it together: checking once a second, no counters on screen, saving on its own only when every number checks out, a to-check list for the rest, and extra looks to get past confetti after a win.
 
 **Built with:** [Electron](https://www.electronjs.org/) (desktop app shell), [Tesseract.js](https://github.com/naptha/tesseract.js) (on-device text reading), plain HTML, CSS and JavaScript (no framework), [Fontsource](https://fontsource.org/) fonts (Bangers, Barlow and Lilita One), and [electron-builder](https://www.electron.build/) for the installer.
 
@@ -208,11 +245,11 @@ You only need this if you want to change the code. To just use the app, download
 
 | File | What it does |
 |---|---|
-| `main.js` | The app shell: window, saving files, notifications, watching the screenshots folder, running OCR |
+| `main.js` | The app shell: window, saving files, notifications, watching the screenshots folder, finding the game window for auto-detect, running OCR |
 | `preload.js` | The small, fixed set of things the app window is allowed to ask for |
 | `ocr.js` | Runs Tesseract on the cleaned-up screenshot rows |
 | `app/index.html`, `app/app.js` | The tracker itself |
-| `app/read.js` | Finds the BATTLE and SUPPORT rows in a results screenshot and turns the text into stats |
+| `app/read.js` | Spots the results screen, finds the BATTLE and SUPPORT rows and turns the text into stats |
 | `app/portraits.js` | The built-in character pictures |
 
 ## Credits and license

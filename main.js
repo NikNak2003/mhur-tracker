@@ -1,7 +1,8 @@
 // My Hero Ultra Rumble Tracker: desktop app (Electron main process).
 // Everything stays on this PC: matches and portraits are JSON files in the
 // app's data folder, and screenshots are read with on-device OCR.
-const { app, BrowserWindow, ipcMain, Notification, dialog, shell, clipboard, nativeImage, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, Notification, dialog, shell, clipboard, nativeImage, Menu, desktopCapturer, session } = require('electron');
+const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -24,13 +25,14 @@ function createWindow() {
     width: 1280, height: 900, minWidth: 420, minHeight: 520,
     backgroundColor: '#ffc81f', title: 'My Hero Ultra Rumble Tracker', icon: ICON,
     autoHideMenuBar: true, show: false,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false }
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, backgroundThrottling: false }
   });
   win.loadFile(path.join(__dirname, 'app', 'index.html'));
   win.once('ready-to-show', () => win.show());
   // Links open in the normal browser; the app window never navigates away.
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' } });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file:')) { e.preventDefault(); if (/^https?:\/\//.test(url)) shell.openExternal(url) } });
+  win.on('focus', () => win.flashFrame(false));
   win.on('closed', () => { win = null });
 }
 function focusWin() { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus() }
@@ -177,6 +179,36 @@ ipcMain.handle('shots:steam', async () => {
   return found.length ? { dir: found[0].dir, exists: found[0].exists } : null;
 });
 
+/* ---------------- auto-detect (beta): watch the game window ---------------- */
+// The app window asks for a capture with getDisplayMedia(); this hands it the
+// game window the user picked, with no system picker. Frames stay in memory in
+// the app window and are never saved.
+let capId = null;
+// The game's own window is called "MHUR" (with trailing spaces). Match the whole name only, so a
+// browser tab or chat about the game never counts as the game.
+const GAME = /^\s*(mhur|my hero ultra rumble)\s*$/i;
+async function sources() {
+  const list = await desktopCapturer.getSources({ types: ['window', 'screen'], thumbnailSize: { width: 0, height: 0 }, fetchWindowIcons: false });
+  return list.filter(s => s.name && !/my hero ultra rumble tracker/i.test(s.name) && (!win || s.id !== win.getMediaSourceId()));
+}
+ipcMain.handle('cap:list', async () => (await sources()).map(s => ({ id: s.id, name: s.name, screen: s.id.startsWith('screen:') })));
+ipcMain.handle('cap:find', async (e, want) => {
+  const list = await sources();
+  const w = list.filter(s => !s.id.startsWith('screen:'));
+  const hit = (want && (w.find(s => s.name === want) || list.find(s => s.name === want))) || w.find(s => GAME.test(s.name));
+  // (If the picked window isn't open, only the game itself can stand in for it.)
+  return hit ? { id: hit.id, name: hit.name, screen: hit.id.startsWith('screen:') } : null;
+});
+ipcMain.handle('cap:use', (e, id) => { capId = typeof id === 'string' ? id : null; return true });
+// Flash the taskbar icon when a match needs checking; it stops when the tracker is opened.
+ipcMain.handle('app:attention', (e, on) => { if (win && !win.isDestroyed()) win.flashFrame(!!on && !win.isFocused()); return true });
+ipcMain.handle('app:cpu', () => {
+  // Same idea as Task Manager: share of the whole CPU used by all of the tracker's processes.
+  const cores = os.cpus().length || 1;
+  const sum = app.getAppMetrics().reduce((a, m) => a + (m.cpu && m.cpu.percentCPUUsage || 0), 0);
+  return { pct: sum / cores, cores };
+});
+
 /* ---------------- reading screenshots ---------------- */
 ipcMain.handle('ocr:read', (e, imgs) => ocr.read(path.join(userDir(), 'ocr'), Array.isArray(imgs) ? imgs.slice(0, 12) : []));
 
@@ -208,6 +240,12 @@ app.whenReady().then(() => {
   fs.mkdirSync(dataDir(), { recursive: true });
   dailyBackup();
   buildMenu();
+  session.defaultSession.setDisplayMediaRequestHandler(async (req, cb) => {
+    try {
+      const s = capId && (await desktopCapturer.getSources({ types: ['window', 'screen'], thumbnailSize: { width: 0, height: 0 } })).find(x => x.id === capId);
+      if (s) cb({ video: s }); else cb({});
+    } catch (e) { cb({}) }
+  });
   createWindow();
   setTimeout(() => ocr.warm(path.join(userDir(), 'ocr')), 4000); // load the reader early so the first read is quick
 });

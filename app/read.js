@@ -96,8 +96,8 @@
   // One BATTLE row cut a few different ways, for a second look when the
   // damage number and its points don't agree (confetti, odd fonts).
   const LOOKS = [[1.5, 100], [2, 80], [2.5, 80], [3, 100]];
-  async function rowLooks(img, i) {
-    const A = area(img.width, img.height), [x0, x1] = REF.battle, y = REF.rows[i], out = [];
+  async function rowLooks(img, i, k = 'battle') {
+    const A = area(img.width, img.height), [x0, x1] = REF[k], y = REF.rows[i], out = [];
     for (const [k, d] of LOOKS) out.push(await toPng(stack([cut(img, A, x0, x1, y - REF.half, y + REF.half, true, k, d).c])));
     return out;
   }
@@ -150,6 +150,15 @@
     if (d.v != null && !d.ok && pairs.some(p => p.P != null)) r.check.push('dmg');
   }
   // A second look at the damage row: texts from rowLooks()
+  // A second look at one row (several ways), to confirm a number whose points
+  // confetti hid: the last number on the row is the points.
+  const POINTS = { kos: v => v * 1000, survived: v => v * 3, recovered: v => v };
+  const OKKEY = { kos: 'kosOk', survived: 'survOk', recovered: 'recOk' };
+  function confirmRow(r, field, texts) {
+    const want = POINTS[field](r[field]);
+    for (const t of texts) { const n = nums((t || '').replace(/[‘’'`"“”]/g, '')); if (n.length && n[n.length - 1] === want) { r[OKKEY[field]] = true; return true } }
+    return false;
+  }
   function recheckDamage(r, texts) {
     const pairs = [r.dmgRead, ...texts.map(t => lines(t).map(damageLine).find(Boolean))];
     settle(r, pairs);
@@ -185,7 +194,7 @@
           if (k > L && inside(L, k)) { v = k; r.notes.push('Confetti covered part of the K.O. number, so it was worked out from the points.') }
           else r.check.push('kos');
         }
-        r.kos = v; r.found++; continue;
+        r.kos = v; r.kosOk = P != null && P % 1000 === 0 && P / 1000 === v; r.kosLine = bi; r.found++; continue;
       }
       // "Survived for 18 m 33 s 3339": points are always the seconds x 3
       if (/surv\w*\s*f?or/i.test(l) && r.survived == null) {
@@ -193,11 +202,11 @@
         const P = pts != null && pts % 3 === 0 && pts >= 30 ? pts / 3 : null;
         let v = m && Number(m[2]) < 60 ? Number(m[1]) * 60 + Number(m[2]) : null;
         if (v == null || (P != null && P !== v && P > v && inside(Math.floor(v / 60), Math.floor(P / 60)))) v = P;
-        r.survived = v; r.found++; continue;
+        r.survived = v; r.survOk = P != null && v === P; r.survLine = bi; r.found++; continue;
       }
     }
 
-    for (const line of S) {
+    for (const [si, line] of S.entries()) {
       const l = line.replace(/[‘’'`"“”]/g, '');
       if (/phase|top|rescu/i.test(l)) continue;
       if (/cov|vere/i.test(l)) r.recLike = true;
@@ -209,10 +218,10 @@
       let L = ns[0], P = ns.length > 1 ? ns[ns.length - 1] : null;
       let v = L;
       if (P != null && P > L && inside(L, P)) { v = P; r.notes.push('Confetti covered part of the Teammates Recovered number, so it was taken from the points.') }
-      r.recovered = v; r.found++; break;
+      r.recovered = v; r.recOk = P != null && v === P; r.recLine = si; r.found++; break;
     }
 
-    r.battleLines = B.length;
+    r.battleLines = B.length; r.supportLines = S.length;
     if (r.found && r.champion == null) r.champion = false;
     if (T) {
       const low = T.toLowerCase();
@@ -228,12 +237,49 @@
     r.zeroed = [];
     if (!r.found) return r;
     const full = REF.rows.length;
-    if (r.kos == null && !r.koLike && (n.battle < full || (r.battleMin != null && r.battleMin < 1000))) { r.kos = 0; r.zeroed.push('kos') }
-    if (r.recovered == null && !r.recLike && n.support < full) { r.recovered = 0; r.zeroed.push('recovered') }
+    if (r.kos == null && !r.koLike && (n.battle < full || (r.battleMin != null && r.battleMin < 1000))) { r.kos = 0; r.kosOk = true; r.zeroed.push('kos') }
+    if (r.recovered == null && !r.recLike && n.support < full) { r.recovered = 0; r.recOk = true; r.zeroed.push('recovered') }
     return r;
   }
 
-  const api = { fillZeros, prep, parse, rowLooks, rowPng, recheckDamage, damageLine, area, REF };
+  // Is this picture the Rating tab of the results screen? Checks the colour of
+  // 8 spots that always look the same there (panel headers, the pink and blue
+  // panels, the Rating tab, the yellow background). Confetti can cover a spot
+  // or two, so 6 of 8 is enough. Cheap: works on a 480-wide copy, about a
+  // millisecond, once a second.
+  const SPOTS = [
+    [110, 200, 236, 262, [91, 38, 48]], [560, 650, 236, 262, [91, 38, 48]],
+    [712, 800, 236, 262, [49, 74, 103]], [1230, 1320, 236, 262, [49, 74, 103]],
+    [72, 90, 300, 830, [238, 45, 95]], [728, 746, 300, 830, [80, 167, 227]],
+    [90, 180, 120, 160, [68, 59, 7]], [700, 850, 20, 60, [255, 215, 3]]
+  ];
+  let small = null;
+  function isResults(src, w, h) {
+    w = w || src.width; h = h || src.height;
+    if (!w || !h) return { hit: false, score: 0 };
+    const A = area(w, h), t = 0.25 / A.s;
+    const cw = Math.max(1, Math.round(w * t)), ch = Math.max(1, Math.round(h * t));
+    if (!small) small = document.createElement('canvas');
+    if (small.width !== cw || small.height !== ch) { small.width = cw; small.height = ch }
+    const x = small.getContext('2d', { willReadFrequently: true });
+    x.drawImage(src, 0, 0, cw, ch);
+    const ox = A.ox * t, oy = A.oy * t;
+    let score = 0, bright = 0;
+    for (const [x0, x1, y0, y1, want] of SPOTS) {
+      const sx = Math.round(ox + x0 * .25), sy = Math.round(oy + y0 * .25);
+      const sw = Math.max(1, Math.round((x1 - x0) * .25)), sh = Math.max(1, Math.round((y1 - y0) * .25));
+      const d = x.getImageData(sx, sy, sw, sh).data, ch3 = [[], [], []];
+      for (let i = 0; i < d.length; i += 4) { ch3[0].push(d[i]); ch3[1].push(d[i + 1]); ch3[2].push(d[i + 2]) }
+      const med = ch3.map(a => { a.sort((p, q) => p - q); return a[a.length >> 1] });
+      const dist = Math.hypot(med[0] - want[0], med[1] - want[1], med[2] - want[2]);
+      if (dist <= 45) score++;
+      bright += med[0] + med[1] + med[2];
+    }
+    // blank: every spot is near black, as when Windows can't see a full-screen game
+    return { hit: score >= 6, score, blank: bright / (SPOTS.length * 3) < 8 };
+  }
+
+  const api = { fillZeros, prep, parse, rowLooks, rowPng, recheckDamage, confirmRow, damageLine, area, REF, isResults };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MHURReader = api;
 })(typeof window !== 'undefined' ? window : globalThis);

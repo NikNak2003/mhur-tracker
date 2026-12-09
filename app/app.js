@@ -108,7 +108,7 @@ function avgSecs(char){
 /* ---------- saving ---------- */
 // Saved as JSON files in the app's data folder on this PC (see main.js).
 const API=window.mhur;
-const stBody=()=>JSON.parse(JSON.stringify({last:S.last,mode:S.mode,custom:S.custom}));
+const stBody=()=>JSON.parse(JSON.stringify({last:S.last,mode:S.mode,custom:S.custom,queue:S.queue||[]}));
 const saveErr=e=>toast("Couldn't save that: "+(e?.message||'unknown error'));
 const put=(k,v)=>API.save(k,v).catch(saveErr);
 function saveState(){return put('state',stBody())}
@@ -120,6 +120,8 @@ function applyState(d){
   d=d||{};
   S.last=typeof d.last==='string'?d.last:null;
   S.mode=MODES.includes(d.mode)?d.mode:'Normal';
+  // Auto-detected matches it wasn't sure about, waiting for a quick check.
+  S.queue=Array.isArray(d.queue)?d.queue.filter(q=>q&&typeof q.id==='string'&&typeof q.char==='string').slice(-50):[];
   S.custom=Array.isArray(d.custom)?d.custom.filter(c=>c&&c.id&&c.name).map(c=>({id:String(c.id),name:String(c.name),alt:String(c.alt||''),role:ROLES[c.role]?c.role:'A',side:'',soon:'',custom:true})):[];
 }
 function setStatus(t,warn){const el=$('#saveStatus');el.textContent=t;el.classList.toggle('warn',!!warn)}
@@ -131,12 +133,21 @@ function renderMatch(){
   $('#whoName').textContent=c?label(c):'Pick a character';
   $('#whoRole').innerHTML=c?chip(c):'';
   $('#whoChange').textContent=c?'Change':'Pick';
-  const shot=auto.on&&watching?`Press ${shotKeys()} on the Rating tab of the results screen.<small>The tracker reads your stats and match time on its own, then you check and save.</small>`
+  const shot=auto.detect?(auto.autoSave!==false?'Stay on the Rating tab of the results screen for a few seconds.<small>Auto-detect (beta) reads it and saves the match on its own. After a win, confetti can make it take a few extra seconds. If it isn\'t sure about a number, the tracker\'s taskbar icon flashes so you can check it.</small>'
+      :'Stay on the Rating tab of the results screen for a second.<small>Auto-detect (beta) spots it and reads your stats and match time on its own, then you check and save.</small>')
+    :auto.on&&watching?`Press ${shotKeys()} on the Rating tab of the results screen.<small>The tracker reads your stats and match time on its own, then you check and save.</small>`
     :'Screenshot the Rating tab of the results screen and paste it here.<small>Or turn on auto screenshots and just press F12.</small>';
   $('#steps').innerHTML=[
     [c?'Check you\'re on the right character.':'Pick the character you\'re playing above.','<small>The results screen doesn\'t say who you played, so change it above when you switch.</small>'],
     ['Play your match.','<small>No timer needed: the results show how long you survived.</small>'],
     [shot,'']].map(([t,sm],i)=>`<li><span class="num" aria-hidden="true">${i+1}</span><span class="txt">${t}${sm}</span></li>`).join('');
+  renderQueue();
+}
+function renderQueue(){
+  const q=S.queue||[],box=$('#queue');if(!box)return;
+  box.hidden=!q.length;if(!q.length){box.innerHTML='';return}
+  box.innerHTML=`<p class="qh"><b>${q.length} match${q.length>1?'es':''} to check</b> <span class="mute">Auto-detect wasn't sure about a number, so ${q.length>1?'these weren\'t':'it wasn\'t'} saved yet.</span></p>`+
+    q.map(m=>{const c=byId(m.char);return `<div class="qi">${c?pt(c,30):''}<span class="qt"><b>${esc(c?label(c):'Unknown character')}</b> ${m.win===true?'Champion':m.win===false?'Not champion':'?'} · ${m.kos??'?'} KOs · ${m.dmg!=null?m.dmg.toLocaleString():'?'} damage · ${fmtClock(m.secs||0)} · ${esc(m.mode||'Normal')}</span><button class="btn" type="button" data-a="qOpen:${esc(m.id)}">Check</button><button class="link" type="button" data-a="qDrop:${esc(m.id)}">Discard</button></div>`}).join('');
 }
 function renderCareer(){
   $('#modeSeg').innerHTML=['All',...MODES].map(m=>`<button type="button" data-mode="${m}" aria-pressed="${ui.filter===m}">${m==='All'?'All modes':m}</button>`).join('');
@@ -297,6 +308,14 @@ function openLog(edit){
   $('#logH').textContent=D.edit?'Edit match':'Log match';
   fillForm();open('logOv');
 }
+function openQueued(id){
+  const q=(S.queue||[]).find(x=>x.id===id);if(!q)return;
+  if(!$('#logOv').hidden)return toast('Finish the match that is open first.');
+  openLog();
+  D={...D,...q,shots:[],filled:q.filled||{},note:'',fromQueue:q.id,at:q.at};
+  fillForm();
+  const st=$('#fRead');st.className='note';st.textContent=q.note||'Check the highlighted numbers, then save.';
+}
 function fillForm(){
   const c=byId(D.char);
   $('#fPt').innerHTML=c?pt(c,44):'';$('#fChar').textContent=c?label(c):'Pick a character';$('#fRole').innerHTML=c?chip(c):'';$('#fChange').textContent=c?'Change':'Pick';
@@ -340,6 +359,7 @@ async function saveLog(){
   const i=S.matches.findIndex(x=>x.id===m.id);
   S.matches=i>=0?S.matches.map(x=>x.id===m.id?m:x):[...S.matches,m];
   if(!D.edit){S.last=m.char;S.mode=m.mode;saveState()}
+  if(D.fromQueue){S.queue=S.queue.filter(q=>q.id!==D.fromQueue);saveState()}
   const was=D.edit;close('logOv');ui.sel=m.char;render();
   toast(was?'Match updated':'Saved to '+label(byId(m.char)));
   persistMatch(m);
@@ -350,8 +370,10 @@ const MAXSHOTS=3;
 async function addShots(files,opt={}){
   const imgs=[...files].filter(f=>/^image\//.test(f.type));
   if(!imgs.length)return;
-  if($('#logOv').hidden)openLog();
+  const fresh=$('#logOv').hidden;
+  if(fresh)openLog();
   if(opt.auto)D.auto=true;
+  if(opt.detect){D.detect=true;if(fresh)D.openedByDetect=true}
   for(const f of imgs){
     if(D.shots.length>=MAXSHOTS){toast(`Up to ${MAXSHOTS} screenshots per match.`);break}
     if(f.size>60*1024*1024){toast('That image is too large. Try a PNG or JPG screenshot.');continue}
@@ -359,8 +381,8 @@ async function addShots(files,opt={}){
   }
   renderShots();readShots();
 }
-async function readOne(file){
-  const bmp=await createImageBitmap(file);
+async function readOne(file,confirm){
+  const bmp=(typeof ImageBitmap!=='undefined'&&file instanceof ImageBitmap)?file:await createImageBitmap(file);
   try{
     const s=await MHURReader.prep(bmp);
     const [battle,support,title]=await API.ocr([s.battle,s.support,s.title]);
@@ -372,6 +394,15 @@ async function readOne(file){
       if(row==null)for(const i of s.rows.battle){const [t]=await API.ocr([await MHURReader.rowPng(bmp,'battle',i)]);if(/d\s*a\s*m/i.test(t)){row=i;break}}
       if(row!=null)MHURReader.recheckDamage(r,await API.ocr(await MHURReader.rowLooks(bmp,row)));
     }
+    if(confirm){
+      // Auto-detect only saves on its own when every number matches its points. If confetti hid
+      // the points on a row, take a few more looks at just that row.
+      for(const [f,ok,line,list,n] of [['kos','kosOk','kosLine','battle',r.battleLines],['survived','survOk','survLine','battle',r.battleLines],['recovered','recOk','recLine','support',r.supportLines]]){
+        if(r[f]==null||r[ok]||r.zeroed?.includes(f)||r[line]==null||n!==s.rows[list].length)continue;
+        MHURReader.confirmRow(r,f,await API.ocr(await MHURReader.rowLooks(bmp,s.rows[list][r[line]],list)));
+      }
+    }
+    r.rows=s.rows;
     return r;
   }finally{bmp.close?.()}
 }
@@ -382,19 +413,62 @@ async function readShots(){
   const st=$('#fRead');st.className='';st.innerHTML='Reading your screenshot… <button class="link" type="button" data-a="stopread">Stop</button>';
   try{
     const res=[];
-    for(const f of myD.shots){res.push(await readOne(f));if(ctl.signal.aborted)throw {code:'cancelled'}}
+    // Auto-detect only saves on its own when it's sure of every number. A number is sure once
+    // one read shows it next to points that match (damage x1.5 rounded down, K.O.s x1000,
+    // seconds x3, recovered = points). Confetti can hide a row's points, so it keeps looking.
+    const OK={damage:'dmgOk',kos:'kosOk',recovered:'recOk',survived:'survOk'};
+    const cand={damage:new Map(),kos:new Map(),recovered:new Map(),survived:new Map()};
+    const rowAt={};  // where each stat's row is on screen, from any read that lined up
+    const note=r=>{
+      for(const f in OK){const v=r[f];if(v==null)continue;const c=cand[f].get(v)||{n:0,ok:false};c.n++;if(r[OK[f]]||r.zeroed?.includes(f))c.ok=true;cand[f].set(v,c)}
+      if(r.rows){const b=r.battleLines===r.rows.battle.length,s=r.supportLines===r.rows.support.length;
+        for(const [f,line,list,ok] of [['damage','dmgLine','battle',b],['kos','kosLine','battle',b],['survived','survLine','battle',b],['recovered','recLine','support',s]])
+          if(ok&&r[line]!=null&&rowAt[f]==null)rowAt[f]=[list,r.rows[list][r[line]]]}
+    };
+    const sureOf=f=>{const ok=[...cand[f]].filter(([,c])=>c.ok);return ok.length===1?ok[0][0]:null}; // two different "sure" numbers: not sure
+    const allSure=()=>res.length>=2&&res.some(r=>r.mode)&&Object.keys(OK).every(f=>sureOf(f)!=null);
+    for(const f of myD.shots){const r=await readOne(f,myD.detect);res.push(r);note(r);if(ctl.signal.aborted)throw {code:'cancelled'};if(myD.detect&&allSure())break}
+    if(myD.detect&&!allSure()){
+      // Confetti keeps falling on a win. Keep looking once a second (up to 15 seconds, while the
+      // results screen is up). Each look reads only the rows still not sure, so it's quick.
+      const t0=Date.now();det.extra=true;detLine();
+      try{
+        while(Date.now()-t0<15000&&D===myD&&!ctl.signal.aborted&&!allSure()){
+          const bmp=await det.nextFrame();if(!bmp)break;
+          const need=Object.keys(OK).filter(f=>sureOf(f)==null);
+          if(res.length<2||!res.some(r=>r.mode)||need.some(f=>!rowAt[f])){const r=await readOne(bmp,true);res.push(r);note(r);continue}
+          try{
+            const texts=await API.ocr(await Promise.all(need.map(f=>MHURReader.rowPng(bmp,...rowAt[f]))));
+            need.forEach((f,i)=>{const t=texts[i]||'',r=MHURReader.parse(rowAt[f][0]==='battle'?{battle:t,support:'',title:''}:{battle:'',support:t,title:''});if(r[f]!=null)note({[f]:r[f],[OK[f]]:r[OK[f]]})});
+          }finally{bmp.close?.()}
+        }
+      }finally{det.extra=false;detLine()}
+      if(ctl.signal.aborted)throw {code:'cancelled'};
+      if(D!==myD)return;
+    }
     if(D!==myD)return;
     syncForm();
     // A number read off the screen beats a 0 filled in because a row was missing.
-    const pick=k=>{for(const r of res)if(r[k]!=null&&!r.zeroed?.includes(k))return {v:r[k]};for(const r of res)if(r[k]!=null)return {v:r[k],zero:true};return null};
+    // When pictures disagree (confetti over a digit), go with the number most of them agree on.
+    const pick=k=>{const n=new Map();for(const r of res){if(r[k]==null||r.zeroed?.includes(k))continue;const key=JSON.stringify(r[k]);n.set(key,(n.get(key)||0)+1+(k==='damage'&&r.dmgOk?.5:0))}
+      if(n.size)return {v:JSON.parse([...n.entries()].sort((a,b)=>b[1]-a[1])[0][0])};for(const r of res)if(r[k]!=null)return {v:r[k],zero:true};return null};
+    const val=k=>{const v=myD.detect?sureOf(k):null;return v!=null?{v}:pick(k)};
     const found=res.some(r=>r.found);let got=0;const bits=[];
+    if(myD.detect&&found){
+      // Same numbers as a match auto-detect just read, or one saved in the last 30 minutes:
+      // it's the same results screen seen again (say, after a look at the Missions tab), so skip it.
+      const sig=[val('kos')?.v,val('damage')?.v,val('recovered')?.v,val('survived')?.v].join('|'),now=Date.now();
+      const dup=(sig===det.lastSig&&now-det.lastSigAt<30*60e3)||[...S.matches,...(S.queue||[])].some(m=>now-(m.at||0)<30*60e3&&[m.kos,m.dmg,m.rec,m.secs].join('|')===sig);
+      if(dup){if(myD.openedByDetect)close('logOv');else{st.className='mute';st.textContent='These are the same results as a match you already have, so nothing was filled in.'}return}
+      det.lastSig=sig;det.lastSigAt=now;
+    }
     if(found){
       const champ=res.some(r=>r.champion===true)?true:res.some(r=>r.champion===false)?false:null;
       if(champ!=null){D.win=champ;D.filled.win=true;got++}
       const missing=[],zeroed=[];
-      for(const [k,f] of [['kos','kos'],['damage','dmg'],['recovered','rec']]){const p=pick(k);if(p){D[f]=p.v;D.filled[f]=true;got++;if(p.zero)zeroed.push(k)}else missing.push(k)}
+      for(const [k,f] of [['kos','kos'],['damage','dmg'],['recovered','rec']]){const p=val(k);if(p){D[f]=p.v;D.filled[f]=true;got++;if(p.zero)zeroed.push(k)}else missing.push(k)}
       const mode=pick('mode')?.v;if(mode&&!myD.edit)D.mode=mode;
-      const sv=pick('survived')?.v;if(sv>0&&sv<3*3600){D.secs=sv;D.est=false;D.note='';D.filled.secs=true}
+      const sv=val('survived')?.v;if(sv>0&&sv<3*3600){D.secs=sv;D.est=false;D.note='';D.filled.secs=true}
       bits.push('Filled in from your screenshot. Check the highlighted numbers, then save.');
       for(const n of new Set(res.flatMap(r=>r.notes)))bits.push(n);
       const check=[...new Set(res.flatMap(r=>r.check))].map(k=>({kos:'KOs',dmg:'damage',rec:'Teammates recovered'}[k]));
@@ -404,7 +478,20 @@ async function readShots(){
     }else bits.push("Couldn't find the stats in that image. Use a full-screen screenshot of the results screen's Rating tab (Steam's F12 or Win+Print Screen), or type them in.");
     fillForm();
     st.className=got?'note':'mute';st.textContent=bits.join(' ');
-    if(myD.auto)notify(got?`${label(byId(D.char))}: ${D.win===true?'Champion':D.win===false?'Not champion':'result unclear'} · ${D.kos??'?'} KOs · ${D.dmg!=null?D.dmg.toLocaleString():'?'} damage${D.est?'':' · '+fmtClock(D.secs)}. Open the tracker to check and save.`:"Couldn't read stats from that screenshot. Open the tracker to enter them.");
+    if(myD.detect&&myD.openedByDetect){
+      // Sure about everything: save quietly (no notification). Not sure: put it on the to-check
+      // list, notify once and flash the taskbar icon. Either way, the game isn't interrupted.
+      if(auto.autoSave!==false&&D.char&&typeof D.win==='boolean'&&allSure()){saveLog();return}
+      if(auto.autoSave!==false){
+        syncForm();
+        const q={id:D.id,char:D.char,mode:D.mode,win:D.win,kos:D.kos,dmg:D.dmg,rec:D.rec,secs:D.secs,est:D.est,at:Date.now(),filled:D.filled,note:st.textContent};
+        S.queue=[...(S.queue||[]),q];saveState();close('logOv');
+        notify(`A match needs checking: ${label(byId(q.char))} · ${q.kos??'?'} KOs · ${q.dmg!=null?q.dmg.toLocaleString():'?'} damage. Open the tracker to check it.`);
+        API.attention?.(true).catch(()=>{});
+        return;
+      }
+    }
+    if(myD.auto)notify(got?`${myD.detect?'Results read. ':''}${label(byId(D.char))}: ${D.win===true?'Champion':D.win===false?'Not champion':'result unclear'} · ${D.kos??'?'} KOs · ${D.dmg!=null?D.dmg.toLocaleString():'?'} damage${D.est?'':' · '+fmtClock(D.secs)}. Open the tracker to check and save.`:"Couldn't read stats from that screenshot. Open the tracker to enter them.");
   }catch(e){
     if(D!==myD)return;
     if(e?.code==='cancelled'){st.textContent='Stopped. Enter the numbers by hand, or choose Read again.';st.className='mute';return}
@@ -423,7 +510,7 @@ const anyOpen=()=>[...document.querySelectorAll('.ov')].some(o=>!o.hidden);
 function open(id){if(!anyOpen())lastFocus=document.activeElement;$('#'+id).hidden=false;$('#'+id).querySelector('.x')?.focus()}
 function close(id){
   $('#'+id).hidden=true;
-  if(id==='logOv'){readCtl?.abort();readCtl=null;for(const img of $('#fShots').querySelectorAll('img'))URL.revokeObjectURL(img.src);$('#fShots').innerHTML='';D=null;renderMatch()}
+  if(id==='logOv'){readCtl?.abort();readCtl=null;for(const img of $('#fShots').querySelectorAll('img'))URL.revokeObjectURL(img.src);$('#fShots').innerHTML='';D=null;renderMatch();if(det.pending){const f=det.pending;det.pending=null;setTimeout(()=>addShots(f,{auto:true,detect:true}),300)}}
   if(id==='pickOv')pickCb=null;
   if(id==='cropOv'){CR=null;cropId=null}
   if(id==='shareOv'){shareGen++;const img=$('#shImg');if(img.src.startsWith('blob:'))URL.revokeObjectURL(img.src);img.removeAttribute('src');shareBlob=null}
@@ -522,7 +609,17 @@ async function drawCard(id,player){
   x.restore();rr(x,PX+6,PY+6,PS-12,PS-12,56);x.lineWidth=12;x.strokeStyle=rc;x.stroke();
   // role pill + style
   x.font=`700 18px ${B}`;const pw=x.measureText(role[0]).width+28;rr(x,PX,380,pw,34,17);x.lineWidth=2;x.strokeStyle=rc;x.stroke();x.fillStyle=rc;x.fillText(role[0],PX+14,403);
-  x.fillStyle=MUTE;x.font=`500 18px ${B}`;x.fillText([c.alt||'Original',c.side==='V'?'Villain':c.side==='H'?'Hero':''].filter(Boolean).join(' · '),PX+pw+12,403);
+  // Style and side next to the pill when they fit; long style names (like Thousand-Hand Break)
+  // go on their own lines under it, so nothing runs into the divider at x=400.
+  x.fillStyle=MUTE;x.font=`500 18px ${B}`;
+  const sub=[c.alt||'Original',c.side==='V'?'Villain':c.side==='H'?'Hero':''].filter(Boolean).join(' · '),EDGE=372;
+  if(PX+pw+12+x.measureText(sub).width<=EDGE)x.fillText(sub,PX+pw+12,403);
+  else{
+    const words=sub.split(' '),lines=[];let cur='';
+    for(const w of words){const t=cur?cur+' '+w:w;if(x.measureText(t).width<=EDGE-PX||!cur)cur=t;else{lines.push(cur);cur=w}}
+    if(cur)lines.push(cur);
+    lines.slice(0,2).forEach((l,i)=>{let t=l;if(i===1&&lines.length>2)t+='…';while(x.measureText(t).width>EDGE-PX&&t.length>1)t=t.slice(0,-2)+'…';x.fillText(t,PX,446+i*24)});
+  }
   if(player){x.fillStyle=MUTE;x.font=`500 18px ${B}`;x.fillText('Played by',PX,500);const t=fitText(x,player,300,DW,40,22,D);x.fillStyle=INK;x.font=typeof t==='number'?`${DW} ${t}px ${D}`:x.font;x.fillText(typeof t==='number'?player:t+'…',PX,544)}
   x.fillStyle=INK;x.font=`${DW} 19px ${D}`;x.fillText('My Hero Ultra Rumble Tracker',PX,610);
   x.fillStyle=MUTE;x.font=`500 15px ${B}`;x.fillText('Unofficial fan tool · '+new Date().toLocaleDateString([],{month:'long',day:'numeric',year:'numeric'}),PX,634);
@@ -609,6 +706,9 @@ function act(a){
   else if(a==='reread')readShots();
   else if(a==='stopread')readCtl?.abort();
   else if(/^(autoOn|autoOff|autoDir|autoSteam|autoWin|autoPick)$/.test(a))autoAct(a);
+  else if(/^det/.test(a))detAct(a);
+  else if(a.startsWith('qOpen:'))openQueued(a.slice(6));
+  else if(a.startsWith('qDrop:')){S.queue=S.queue.filter(q=>q.id!==a.slice(6));saveState();renderQueue();toast('Removed that match.')}
   else if(a==='clearGo')clearAll();
   else if(a==='clearCsv')$('#bakBtn').click();
   else if(a==='crop')openCrop(heroId);
@@ -774,7 +874,7 @@ document.addEventListener('drop',e=>{if(!hasFiles(e))return;e.preventDefault();$
 // Steam saves F12 screenshots for each game in its own folder, so the tracker
 // only ever sees My Hero Ultra Rumble screenshots (main.js finds the folder).
 const AUTOK='rumble-auto-shots';
-let auto={on:false,src:'steam',dir:''},dirEdit=false,watching=null,autoMsg='';
+let auto={on:false,src:'steam',dir:'',detect:false,detWin:''},dirEdit=false,watching=null,autoMsg='',lastF12=0,lastDet=0;
 try{auto={...auto,...JSON.parse(localStorage.getItem(AUTOK)||'{}')}}catch(e){}
 if(!['steam','windows','folder'].includes(auto.src))auto.src='steam';
 const saveAuto=()=>{try{localStorage.setItem(AUTOK,JSON.stringify(auto))}catch(e){}};
@@ -794,6 +894,8 @@ function stopWatch(){watching=null;API.shots.watch(null).catch(()=>{})}
 API.shots.onState(st=>{watching=st&&auto.on?st:null;renderAuto();renderMatch()});
 API.shots.onNew(async({path,name})=>{
   if(!auto.on)return;
+  if(auto.detect&&Date.now()-lastDet<90000)return; // auto-detect already read this match
+  lastF12=Date.now();
   let data;try{data=await API.shots.read(path)}catch(e){return}
   const file=new File([data],name,{type:/\.png$/i.test(name)?'image/png':/\.webp$/i.test(name)?'image/webp':'image/jpeg'});
   addShots([file],{auto:true});
@@ -812,7 +914,9 @@ function renderAuto(){
   }
   if(dirEdit)html+=`<p class="sm mute">Where do your screenshots go?</p><div class="row"><button class="btn" type="button" data-a="autoSteam">Steam (F12)</button><button class="btn" type="button" data-a="autoWin">Windows (Win+Print Screen)</button><button class="btn" type="button" data-a="autoPick">Choose a folder…</button></div>`;
   if(autoMsg)html+=`<p class="err">${esc(autoMsg)}</p>`;
+  html+=detHtml();
   box.innerHTML=html;
+  detLine();
 }
 async function autoAct(a){
   const use=src=>{auto.on=true;auto.src=src;auto.dir='';dirEdit=false;saveAuto();startWatch()};
@@ -822,6 +926,122 @@ async function autoAct(a){
   else if(a==='autoSteam')use('steam');
   else if(a==='autoWin')use('windows');
   else if(a==='autoPick'){const d=await API.shots.pick(auto.dir).catch(()=>null);if(!d)return;auto.on=true;auto.src='folder';auto.dir=d;dirEdit=false;saveAuto();startWatch()}
+}
+
+/* ---------- auto-detect (beta): watch the game window ---------- */
+// No key to press: main.js hands this window a capture of the game window, we
+// look at it once a second for the results screen's colours (read.js
+// isResults, about a millisecond) and only run the number reader once per
+// match. Frames stay in memory and are never saved.
+const det={phase:'off',src:null,stream:null,cap:null,video:null,timer:null,findT:null,cpuT:null,busy:false,hits:0,miss:0,blank:0,cpu:null,msg:'',list:null,pending:null,lastSig:'',lastSigAt:0};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function detHtml(){
+  let h='<div class="detBox"><span class="fl" style="margin:0">Auto-detect results <span class="beta">Beta</span></span>';
+  if(!auto.detect){
+    h+=`<p class="sm mute">No key to press: the tracker watches the game window and reads the Rating tab by itself when the results screen shows up. It looks at the game window once a second while the tracker is open, keeps pictures in memory only, and never saves or uploads them.</p>
+      <div class="row"><button class="btn" type="button" data-a="detOn">Try auto-detect</button></div>`;
+  }else{
+    h+='<p class="sm" id="detLine"></p><p class="sm mute" id="detCpu"></p>';
+    if(det.list){
+      h+='<p class="sm mute">Which window is the game?</p><div class="row">'+det.list.map((s,i)=>`<button class="btn" type="button" data-a="detUse:${i}">${esc(s.screen?'Whole screen: '+s.name:s.name)}</button>`).join('')+'<button class="link" type="button" data-a="detCancel">Cancel</button></div>';
+    }else h+='<div class="row"><button class="link" type="button" data-a="detPick">Pick the game window</button><button class="link" type="button" data-a="detOff">Turn off</button></div>';
+    h+=`<label class="chk"><input type="checkbox" id="detSave" ${auto.autoSave!==false?'checked':''}> Save automatically when the numbers check out</label>`;
+  }
+  return h+'</div>';
+}
+function detLine(){
+  const el=$('#detLine');if(!el)return;
+  const name=det.src?(det.src.screen?'the whole screen':/^\s*mhur\s*$/i.test(det.src.name)?'My Hero Ultra Rumble':esc(det.src.name.trim())):'';
+  el.innerHTML=det.phase==='finding'?`Looking for the game… Start My Hero Ultra Rumble, or pick its window.${det.msg?' '+esc(det.msg):''}`
+    :det.phase==='watching'?(det.blank>=15?`<span class="on">On</span> · The game window looks blank to the tracker. If the game is in full screen, switch it to borderless window in its display settings.`
+      :`<span class="on"><i class="pulse"></i>Scanning</span> ${name} for the results screen`)
+    :det.phase==='reading'?'<span class="on">Results screen found!</span> Reading your stats…'
+    :det.extra?'<span class="on">Results screen found!</span> Confetti is in the way, so it\'s taking a few more looks…'
+    :det.phase==='cooldown'?'<span class="on">Read this match.</span> Scanning again once you leave the results screen.':'';
+  const c=$('#detCpu');if(c)c.textContent=det.cpu==null?'':`Tracker CPU use: ${det.cpu<0.1?'under 0.1':det.cpu.toFixed(1)}% of your PC right now (all of the tracker, updated every 2 seconds).`;
+}
+function detStopStream(){
+  clearInterval(det.timer);det.timer=null;
+  try{det.stream?.getTracks().forEach(t=>t.stop())}catch(e){}
+  if(det.video){det.video.srcObject=null;det.video=null}
+  det.stream=null;det.cap=null;det.src=null;det.hits=0;det.blank=0;
+}
+function detStop(){detStopStream();clearTimeout(det.findT);clearInterval(det.cpuT);det.findT=det.cpuT=null;det.phase='off';det.cpu=null;det.list=null}
+function detStart(){
+  detStop();det.phase='finding';det.msg='';
+  det.cpuT=setInterval(async()=>{try{det.cpu=(await API.cap.cpu()).pct;detLine()}catch(e){}},2000);
+  renderAuto();detFind();
+}
+async function detFind(){
+  clearTimeout(det.findT);det.findT=null;
+  if(!auto.detect)return;
+  const s=await API.cap.find(auto.detWin||'').catch(()=>null);
+  if(!auto.detect)return;
+  if(!s){det.phase='finding';detLine();det.findT=setTimeout(detFind,5000);return}
+  try{
+    await API.cap.use(s.id);
+    // Electron's direct way in (no click needed, so it can restart when the game reopens); the newer way as a fallback.
+    try{det.stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{mandatory:{chromeMediaSource:'desktop',chromeMediaSourceId:s.id,maxFrameRate:1}}})}
+    catch(e){det.stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:1,max:1}},audio:false})}
+  }catch(e){det.stream=null;det.phase='finding';det.msg="Couldn't start watching that window.";detLine();det.findT=setTimeout(detFind,5000);return}
+  const track=det.stream.getVideoTracks()[0];
+  track.onended=()=>{detStopStream();if(auto.detect){det.phase='finding';detLine();det.findT=setTimeout(detFind,3000)}};
+  if('ImageCapture' in window)try{det.cap=new ImageCapture(track)}catch(e){det.cap=null}
+  const v=document.createElement('video');v.muted=true;v.playsInline=true;v.srcObject=det.stream;v.play().catch(()=>{});det.video=v;
+  det.src=s;det.phase='watching';det.hits=0;det.msg='';
+  det.timer=setInterval(detTick,1000);
+  renderAuto();
+}
+async function grab(){
+  if(det.cap){try{return await det.cap.grabFrame()}catch(e){}}
+  const v=det.video;if(v&&v.videoWidth)try{return await createImageBitmap(v)}catch(e){}
+  return null;
+}
+async function detTick(){
+  if(det.busy||!det.stream)return;det.busy=true;
+  try{
+    const b=await grab();if(!b)return;
+    const r=MHURReader.isResults(b);b.close?.();
+    det.blank=r.blank?det.blank+1:0;
+    if(det.phase==='watching'){if(r.hit){if(++det.hits>=2)await detRead()}else det.hits=0}
+    // Only look for a new results screen after this one has been gone for 4 seconds in a row,
+    // so staying on it (or a quick look at Missions) never counts as a new match.
+    else if(det.phase==='cooldown'){if(r.hit)det.miss=0;else if(++det.miss>=4){det.phase='watching';det.hits=0}}
+  }finally{det.busy=false;detLine()}
+}
+// One more frame of the results screen for readShots' extra looks; null once it's gone.
+det.nextFrame=async()=>{if(!det.stream)return null;await sleep(1000);const b=await grab();if(!b)return null;if(!MHURReader.isResults(b).hit){b.close?.();return null}return b};
+async function detRead(){
+  det.phase='reading';detLine();
+  if(Date.now()-lastF12<90000){det.phase='cooldown';det.miss=0;return} // an F12 screenshot already sent this match
+  await sleep(600); // let the panels and confetti settle
+  const files=[];
+  for(let i=0;i<2&&det.stream;i++){
+    const b=await grab();
+    if(b){
+      if(MHURReader.isResults(b).hit){
+        const c=document.createElement('canvas');c.width=b.width;c.height=b.height;c.getContext('2d').drawImage(b,0,0);
+        const blob=await new Promise(r=>c.toBlob(r,'image/png'));
+        if(blob)files.push(new File([blob],`results-${i+1}.png`,{type:'image/png'}));
+      }
+      b.close?.();
+    }
+    if(i<1)await sleep(1000);
+  }
+  det.phase='cooldown';det.miss=0;
+  if(!files.length){det.phase='watching';det.hits=0;return}
+  lastDet=Date.now();
+  // A match form is open (maybe one you're checking): hold these results until it's closed.
+  if(!$('#logOv').hidden){det.pending=files;notify('New results found. Save or close the last match in the tracker and this one will be read next.');return}
+  addShots(files,{auto:true,detect:true});
+}
+document.addEventListener('change',e=>{if(e.target&&e.target.id==='detSave'){auto.autoSave=e.target.checked;saveAuto();renderMatch()}});
+async function detAct(a){
+  if(a==='detOn'){auto.detect=true;saveAuto();detStart();renderMatch()}
+  else if(a==='detOff'){auto.detect=false;saveAuto();detStop();renderAuto();renderMatch()}
+  else if(a==='detPick'){det.list=await API.cap.list().catch(()=>[]);if(!det.list.length){det.list=null;toast("Couldn't list your windows.")}renderAuto()}
+  else if(a==='detCancel'){det.list=null;renderAuto()}
+  else if(a.startsWith('detUse:')){const s=det.list?.[+a.slice(7)];det.list=null;if(!s)return renderAuto();auto.detWin=s.name;saveAuto();detStart()}
 }
 
 /* ---------- notifications ---------- */
@@ -841,6 +1061,7 @@ async function boot(){
   render();
   updateDrop();
   if(auto.on)startWatch();else renderAuto();
+  if(auto.detect)detStart();
 }
 boot();
 }
