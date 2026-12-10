@@ -14,7 +14,9 @@ new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:no
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ROLES={A:['Assault','var(--as)'],S:['Strike','var(--st)'],R:['Rapid','var(--ra)'],T:['Technical','var(--te)'],P:['Support','var(--su)']};
-const MODES=['Normal','Ranked','Other'];
+const MODES=['Unranked','Ranked','Other'];
+// Matches saved before 1.3.1 called unranked matches "Normal".
+const modeName=x=>{const t=String(x||'').trim().toLowerCase();return !t||t==='normal'||t==='unranked'||t==='casual'?'Unranked':t==='ranked'?'Ranked':'Other'};
 // [id, character, battle style, role, H/V, release note]
 const RAW=[
 ['deku','Izuku Midoriya','','A','H'],['deku-fb','Izuku Midoriya','Full Bullet','S','H'],
@@ -55,7 +57,7 @@ const RAW=[
 const ALIAS={'Izuku Midoriya':'deku','Izuku Midoriya (OFA)':'deku ofa one for all','Katsuki Bakugo':'kacchan ground zero bakugou','Ochaco Uraraka':'uravity','Tenya Iida':'ingenium','Shoto Todoroki':'shoto','Shoto Todoroki (Phosphor)':'shoto phosphor','Tsuyu Asui':'froppy tsu','Eijiro Kirishima':'red riot','Momo Yaoyorozu':'creati momo','Fumikage Tokoyami':'tsukuyomi dark shadow','Denki Kaminari':'chargebolt','Kyoka Jiro':'earphone jack jirou','Mirio Togata':'lemillion','Tamaki Amajiki':'suneater','Shota Aizawa':'eraser head eraserhead','All Might':'am','Armored All Might':'armored am','Tomura Shigaraki':'shigi shiggy tomura','All For One':'afo','All For One (Young)':'young afo yafo youth','Toya Todoroki':'dabi toya','Dabi':'toya','Overhaul':'chisaki haul','Mt. Lady':'mount lady','Himiko Toga':'toga','Lady Nagant':'nagant','Hitoshi Shinso':'shinsou','Mr. Compress':'compress'};
 const ROSTER=RAW.map(([id,name,alt,role,side,soon])=>({id,name,alt,role,side,soon:soon||''}));
 
-let S={matches:[],last:null,mode:'Normal',custom:[],portraits:{}};
+let S={matches:[],last:null,mode:'Unranked',custom:[],portraits:{}};
 const ui={filter:'All',sort:'time',sel:null,hist:'all',histN:25,prole:'All',hrole:'All',heroN:25};
 let D=null,pickCb=null,readCtl=null,lastFocus=null,view='home',heroId=null;
 
@@ -72,8 +74,8 @@ const n1=v=>v==null?'–':(Math.round(v*10)/10).toLocaleString();
 const nI=v=>v==null?'–':Math.round(v).toLocaleString();
 const avg=p=>p[1]?p[0]/p[1]:null;
 const valid=m=>m&&typeof m.char==='string'&&(typeof m.win==='boolean'||Number.isInteger(m.place));
-const norm=m=>({...m,win:typeof m.win==='boolean'?m.win:m.place===1});
-const fm=()=>ui.filter==='All'?S.matches:S.matches.filter(m=>(m.mode||'Normal')===ui.filter);
+const norm=m=>({...m,mode:modeName(m.mode),win:typeof m.win==='boolean'?m.win:m.place===1});
+const fm=()=>ui.filter==='All'?S.matches:S.matches.filter(m=>(m.mode||'Unranked')===ui.filter);
 const okImg=u=>typeof u==='string'&&u.length<400000&&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(u);
 const initials=c=>((c.name.replace(/\(.*?\)/g,'').match(/\b[A-Za-z]/g)||['?']).slice(0,2).join('')).toUpperCase();
 // Pictures that come with the app (portraits.js). Your own pictures win; an empty one hides the built-in picture.
@@ -119,9 +121,9 @@ function removeMatch(){return saveMatches()}
 function applyState(d){
   d=d||{};
   S.last=typeof d.last==='string'?d.last:null;
-  S.mode=MODES.includes(d.mode)?d.mode:'Normal';
+  S.mode=modeName(d.mode);
   // Auto-detected matches it wasn't sure about, waiting for a quick check.
-  S.queue=Array.isArray(d.queue)?d.queue.filter(q=>q&&typeof q.id==='string'&&typeof q.char==='string').slice(-50):[];
+  S.queue=Array.isArray(d.queue)?d.queue.filter(q=>q&&typeof q.id==='string'&&typeof q.char==='string').slice(-50).map(q=>({...q,mode:modeName(q.mode)})):[];
   S.custom=Array.isArray(d.custom)?d.custom.filter(c=>c&&c.id&&c.name).map(c=>({id:String(c.id),name:String(c.name),alt:String(c.alt||''),role:ROLES[c.role]?c.role:'A',side:'',soon:'',custom:true})):[];
 }
 function setStatus(t,warn){const el=$('#saveStatus');el.textContent=t;el.classList.toggle('warn',!!warn)}
@@ -147,7 +149,7 @@ function renderQueue(){
   const q=S.queue||[],box=$('#queue');if(!box)return;
   box.hidden=!q.length;if(!q.length){box.innerHTML='';return}
   box.innerHTML=`<p class="qh"><b>${q.length} match${q.length>1?'es':''} to check</b> <span class="mute">Auto-detect wasn't sure about a number, so ${q.length>1?'these weren\'t':'it wasn\'t'} saved yet.</span></p>`+
-    q.map(m=>{const c=byId(m.char);return `<div class="qi">${c?pt(c,30):''}<span class="qt"><b>${esc(c?label(c):'Unknown character')}</b> ${m.win===true?'Champion':m.win===false?'Not champion':'?'} · ${m.kos??'?'} KOs · ${m.dmg!=null?m.dmg.toLocaleString():'?'} damage · ${fmtClock(m.secs||0)} · ${esc(m.mode||'Normal')}</span><button class="btn" type="button" data-a="qOpen:${esc(m.id)}">Check</button><button class="link" type="button" data-a="qDrop:${esc(m.id)}">Discard</button></div>`}).join('');
+    q.map(m=>{const c=byId(m.char);return `<div class="qi">${c?pt(c,30):''}<span class="qt"><b>${esc(c?label(c):'Unknown character')}</b> ${m.win===true?'Champion':m.win===false?'Not champion':'?'} · ${m.kos??'?'} KOs · ${m.dmg!=null?m.dmg.toLocaleString():'?'} damage · ${fmtClock(m.secs||0)} · ${esc(m.mode||'Unranked')}</span><button class="btn" type="button" data-a="qOpen:${esc(m.id)}">Check</button><button class="link" type="button" data-a="qDrop:${esc(m.id)}">Discard</button></div>`}).join('');
 }
 function renderCareer(){
   $('#modeSeg').innerHTML=['All',...MODES].map(m=>`<button type="button" data-mode="${m}" aria-pressed="${ui.filter===m}">${m==='All'?'All modes':m}</button>`).join('');
@@ -192,14 +194,14 @@ function renderLast(){
   const ago=Date.now()-m.at,when=ago<60000?'just now':ago<3600000?Math.round(ago/60000)+' min ago':ago<43200000?Math.round(ago/3600000)+' h ago':new Date(m.at).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
   box.hidden=false;
   box.innerHTML=`<span class="lbl mute sm">Last match</span><div class="who">${pt(c,40)}<b>${esc(label(c))}</b>${m.win?'<span class="chip" style="color:var(--acc)">Champion</span>':'<span class="mute sm">Not champion</span>'}</div>
-    <div class="lmst"><span><b>${f(m.kos)}</b>KOs</span><span><b>${f(m.dmg)}</b>damage</span><span><b>${f(m.rec)}</b>teammates recovered</span><span><b>${m.est?'~':''}${fmtClock(m.secs)}</b>${esc(m.mode||'Normal')}</span><span>${esc(when)}</span></div>
+    <div class="lmst"><span><b>${f(m.kos)}</b>KOs</span><span><b>${f(m.dmg)}</b>damage</span><span><b>${f(m.rec)}</b>teammates recovered</span><span><b>${m.est?'~':''}${fmtClock(m.secs)}</b>${esc(m.mode||'Unranked')}</span><span>${esc(when)}</span></div>
     <div class="rowb"><button class="link" type="button" data-edit="${esc(m.id)}">Edit</button><button class="link" type="button" data-del="${esc(m.id)}">Delete</button></div>`;
 }
 function histTable(list,n,moreAct,showChar){
   const f=v=>v==null?'':Number(v).toLocaleString();
   return `<div class="scroll"><table class="stack"><thead><tr><th>When</th>${showChar?'<th>Character</th>':''}<th>Mode</th><th>Result</th><th class="n">KOs</th><th class="n">Damage</th><th class="n">Teammates recovered</th><th class="n">Time</th><th><span class="mute">Edit</span></th></tr></thead><tbody>${list.slice(0,n).map(m=>`<tr>
     <td>${esc(new Date(m.at).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</td>
-    ${showChar?`<td>${esc(label(byId(m.char)))}</td>`:''}<td>${esc(m.mode||'Normal')}</td>
+    ${showChar?`<td>${esc(label(byId(m.char)))}</td>`:''}<td>${esc(m.mode||'Unranked')}</td>
     <td class="${m.win?'w':'mute'}">${m.win?'Champion':'–'}</td><td class="n">${f(m.kos)}</td><td class="n">${f(m.dmg)}</td><td class="n">${f(m.rec)}</td>
     <td class="n" title="${m.est?'Estimated':''}">${m.est?'~':''}${fmtClock(m.secs)}</td>
     <td><div class="rowb"><button class="link" type="button" data-edit="${esc(m.id)}">Edit</button><button class="link" type="button" data-del="${esc(m.id)}">Delete</button></div></td></tr>`).join('')}</tbody></table></div>
@@ -228,7 +230,7 @@ function renderHero(id){
   if(!c){box.innerHTML='<a class="back" href="#heroes">← All characters</a><p class="empty">That character isn\'t on your roster.</p>';return}
   document.title=label(c)+' · My Hero Ultra Rumble Tracker';
   const mine=S.matches.filter(m=>m.char===id);
-  const list=ui.filter==='All'?mine:mine.filter(m=>(m.mode||'Normal')===ui.filter);
+  const list=ui.filter==='All'?mine:mine.filter(m=>(m.mode||'Unranked')===ui.filter);
   const a=agg(list),{t}=playStats(),order=Object.keys(t).sort((x,y)=>t[y]-t[x]),rank=order.indexOf(id)+1;
   const cur=S.last,has=!!portraitOf(c.id);
   let h=`<a class="back" href="#heroes">← All characters</a>
@@ -255,9 +257,9 @@ function renderHero(id){
     <div class="hgrid2">${cells.map(([v,l])=>`<div><b>${esc(v)}</b><span>${l}</span></div>`).join('')}</div></div>`;
   if(kl.length>1)h+=`<div class="hsec"><h3>KOs per match</h3><p class="lbl">Your last ${kl.length} matches with KOs logged, oldest first. Yellow bars were champion wins.</p>
     <div class="kos">${kl.map(m=>`<div title="${m.kos} KOs${m.win?', champion':''}"><span>${m.kos}</span><i class="${m.win?'w':''}" style="height:${m.kos/kmax*80}%"></i></div>`).join('')}</div></div>`;
-  const modes=MODES.filter(md=>mine.some(m=>(m.mode||'Normal')===md));
+  const modes=MODES.filter(md=>mine.some(m=>(m.mode||'Unranked')===md));
   if(modes.length>1){
-    const cols=[['All modes',agg(mine)],...modes.map(md=>[md,agg(mine.filter(m=>(m.mode||'Normal')===md))])];
+    const cols=[['All modes',agg(mine)],...modes.map(md=>[md,agg(mine.filter(m=>(m.mode||'Unranked')===md))])];
     const rows=[['Time played',x=>fmtDur(x.secs)],['Matches',x=>x.n],['Champion wins',x=>x.wins],['Win rate',x=>pct(x.wins,x.n)],['KOs per match',x=>n1(avg(x.kos))],['Damage per match',x=>nI(avg(x.dmg))],['Teammates recovered per match',x=>nI(avg(x.rec))]];
     h+=`<div class="hsec"><h3>By mode</h3><div class="scroll"><table class="cmp"><thead><tr><th></th>${cols.map(([l])=>`<th>${l}</th>`).join('')}</tr></thead><tbody>${rows.map(([l,fn])=>`<tr><td>${l}</td>${cols.map(([,x])=>`<td class="n">${esc(fn(x))}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`;
   }
@@ -323,7 +325,7 @@ function fillForm(){
   $('#fRes').innerHTML=`<button type="button" class="win" data-win="1" aria-pressed="${D.win===true}">Champion</button><button type="button" data-win="0" aria-pressed="${D.win===false}">Not champion</button>`;
   for(const [k,id] of [['kos','#fK'],['dmg','#fD'],['rec','#fH']]){const el=$(id);el.value=D[k]??'';el.classList.toggle('filled',!!D.filled[k])}
   $('#fMin').value=Math.floor(D.secs/60);$('#fSec').value=Math.round(D.secs%60);
-  $('#fMode').innerHTML=MODES.map(m=>`<button type="button" data-fmode="${m}" aria-pressed="${(D.mode||'Normal')===m}">${m}</button>`).join('');
+  $('#fMode').innerHTML=MODES.map(m=>`<button type="button" data-fmode="${m}" aria-pressed="${(D.mode||'Unranked')===m}">${m}</button>`).join('');
   $('#fNote').innerHTML=D.note||'';
   $('#fDel').textContent=D.edit?'Delete this match':'';
   $('#fDel').hidden=!D.edit;
@@ -355,7 +357,7 @@ async function saveLog(){
   if(Number.isNaN(mi)||Number.isNaN(se)||(se??0)>59)return err('Match time needs whole minutes and 0–59 seconds.');
   const secs=(mi||0)*60+(se||0);
   if(!secs)return err('Match time can\'t be zero.');
-  const m={id:D.id,char:D.char,mode:D.mode||'Normal',win:D.win,kos:v.kos,dmg:v.dmg,rec:v.rec,secs,est:!!D.est,at:D.at||Date.now(),shots:(D.shotsN||0)+D.shots.length};
+  const m={id:D.id,char:D.char,mode:D.mode||'Unranked',win:D.win,kos:v.kos,dmg:v.dmg,rec:v.rec,secs,est:!!D.est,at:D.at||Date.now(),shots:(D.shotsN||0)+D.shots.length};
   const i=S.matches.findIndex(x=>x.id===m.id);
   S.matches=i>=0?S.matches.map(x=>x.id===m.id?m:x):[...S.matches,m];
   if(!D.edit){S.last=m.char;S.mode=m.mode;saveState()}
@@ -593,7 +595,7 @@ function fitText(x,t,maxW,weight,size,min,fam){let s=size;for(;s>min;s-=2){x.fon
 async function drawCard(id,player){
   const fonts=['400 80px "Lilita One"','400 80px Bangers','700 20px Barlow','600 20px Barlow','500 20px Barlow'];
   await Promise.all(fonts.map(f=>document.fonts.load(f))).catch(()=>{});
-  const c=byId(id),list=S.matches.filter(m=>m.char===id&&(ui.filter==='All'||(m.mode||'Normal')===ui.filter)),a=agg(list);
+  const c=byId(id),list=S.matches.filter(m=>m.char===id&&(ui.filter==='All'||(m.mode||'Unranked')===ui.filter)),a=agg(list);
   const DW=document.fonts.check('400 20px "Lilita One"')?400:800,SC=2,W=1200,H=675,cv=document.createElement('canvas');cv.width=W*SC;cv.height=H*SC;
   const x=cv.getContext('2d');x.scale(SC,SC);
   const role=ROLES[c.role]||['Unknown','#a7afc0'],rc=getComputedStyle(document.documentElement).getPropertyValue({A:'--as',S:'--st',R:'--ra',T:'--te',P:'--su'}[c.role]||'--mute').trim()||'#a7afc0';
@@ -701,6 +703,7 @@ document.addEventListener('click',e=>{
   if(d.rmshot!=null){readCtl?.abort();D.shots.splice(+d.rmshot,1);return renderShots()}
 });
 function act(a){
+  if(/^upd/.test(a))return updAct(a);
   if(a==='manual')openLog();
   else if(a==='addshot')$('#file').click();
   else if(a==='reread')readShots();
@@ -779,7 +782,7 @@ const stamp=t=>{const d=new Date(t);return `${d.getFullYear()}-${pad2(d.getMonth
 const today=()=>stamp(Date.now()).slice(0,10);
 const CSVH=['date','character','battle_style','role','mode','champion','kos','damage','teammates_recovered','seconds','time_estimated'];
 function csvText(){
-  const rows=[...S.matches].sort((a,b)=>a.at-b.at).map(m=>{const c=byId(m.char)||{};return [stamp(m.at),c.name||m.char,c.alt||'',ROLES[c.role]?.[0]||'',m.mode||'Normal',m.win?'yes':'no',m.kos??'',m.dmg??'',m.rec??'',m.secs,m.est?'yes':'no']});
+  const rows=[...S.matches].sort((a,b)=>a.at-b.at).map(m=>{const c=byId(m.char)||{};return [stamp(m.at),c.name||m.char,c.alt||'',ROLES[c.role]?.[0]||'',m.mode||'Unranked',m.win?'yes':'no',m.kos??'',m.dmg??'',m.rec??'',m.secs,m.est?'yes':'no']});
   return [CSVH,...rows].map(r=>r.map(v=>{v=String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(',')).join('\r\n');
 }
 $('#csvBtn').onclick=async()=>{
@@ -831,7 +834,7 @@ function importCsv(text){
     const g=k=>col(k)>=0?r[col(k)]??'':'';
     if(!g('character').trim()){skipped++;continue}
     const secs=intOrNull(g('seconds'));
-    const m={id:newId()+(i++).toString(36),char:charFor(g('character'),g('battle_style'),g('role'),added),mode:MODES.find(x=>x.toLowerCase()===g('mode').trim().toLowerCase())||'Normal',win:yes(g('champion')),kos:intOrNull(g('kos')),dmg:intOrNull(g('damage')),rec:intOrNull(g('teammates_recovered')),secs:secs||600,est:secs?yes(g('time_estimated')):true,at:whenOf(g('date'))||Date.now(),shots:0};
+    const m={id:newId()+(i++).toString(36),char:charFor(g('character'),g('battle_style'),g('role'),added),mode:modeName(g('mode')),win:yes(g('champion')),kos:intOrNull(g('kos')),dmg:intOrNull(g('damage')),rec:intOrNull(g('teammates_recovered')),secs:secs||600,est:secs?yes(g('time_estimated')):true,at:whenOf(g('date'))||Date.now(),shots:0};
     if(dupe(m,S.matches)||dupe(m,ms)){skipped++;continue}
     ms.push(m);
   }
@@ -841,7 +844,7 @@ function importBackup(o){
   if(!o||o.app!=='mhur-tracker'||!Array.isArray(o.matches))throw new Error("That file isn't a tracker backup.");
   const added=(o.state?.custom||[]).filter(c=>c&&c.id&&c.name&&!byId(c.id)).map(c=>({id:String(c.id),name:String(c.name).slice(0,60),alt:String(c.alt||'').slice(0,60),role:ROLES[c.role]?c.role:'A',side:'',soon:'',custom:true}));
   const ms=[];let skipped=0;
-  for(const m of o.matches.filter(valid).map(norm)){if(dupe(m,S.matches)||dupe(m,ms)){skipped++;continue}ms.push({id:String(m.id||newId()),char:m.char,mode:MODES.includes(m.mode)?m.mode:'Normal',win:m.win,kos:intOrNull(m.kos),dmg:intOrNull(m.dmg),rec:intOrNull(m.rec),secs:intOrNull(m.secs)||600,est:!!m.est,at:Number(m.at)||Date.now(),shots:Number(m.shots)||0})}
+  for(const m of o.matches.filter(valid).map(norm)){if(dupe(m,S.matches)||dupe(m,ms)){skipped++;continue}ms.push({id:String(m.id||newId()),char:m.char,mode:modeName(m.mode),win:m.win,kos:intOrNull(m.kos),dmg:intOrNull(m.dmg),rec:intOrNull(m.rec),secs:intOrNull(m.secs)||600,est:!!m.est,at:Number(m.at)||Date.now(),shots:Number(m.shots)||0})}
   const portraits={};for(const [k,v] of Object.entries(o.portraits||{}))if(okImg(v)&&!S.portraits[k])portraits[k]=v;
   return {ms,added,portraits,skipped};
 }
@@ -1048,12 +1051,33 @@ async function detAct(a){
 const notify=body=>{API.notify(String(body).slice(0,300)).catch(()=>{})};
 function keysText(){renderMatch()}
 
+/* ---------- updates ---------- */
+// The main process checks GitHub and downloads the new installer; this just shows the result.
+let upd=null,updHide=null;
+function renderUpd(s){
+  if(s)upd=s;
+  const el=$('#upd');if(!el)return;
+  const v=upd&&upd.version,show=upd&&(upd.status==='ready'||upd.status==='available')&&updHide!==v;
+  el.hidden=!show;if(!show)return;
+  el.innerHTML=upd.status==='ready'
+    ?`<span><b>Update ready:</b> version ${esc(v)} has downloaded. Restart to use it, or it'll install by itself when you close the tracker.</span><span class="ub"><button class="link" type="button" data-a="updPage">What's new</button><button class="btn" type="button" data-a="updLater">Later</button><button class="btn pri" type="button" data-a="updGo">Restart to update</button></span>`
+    :`<span><b>Version ${esc(v)} is out.</b> Download it from the release page.</span><span class="ub"><button class="btn" type="button" data-a="updLater">Later</button><button class="btn pri" type="button" data-a="updPage">Download</button></span>`;
+}
+async function updAct(a){
+  if(a==='updLater'){updHide=upd&&upd.version;return renderUpd()}
+  if(a==='updPage')return API.update?.page();
+  if(a==='updGo'){const ok=await API.update?.install();if(!ok)toast("Couldn't start the update. Try File > Check for updates.")}
+}
+
 /* ---------- start ---------- */
 async function boot(){
   route();
   try{
     const d=await API.load();
-    S.matches=(Array.isArray(d.matches)?d.matches:[]).filter(valid).map(norm);
+    const raw=(Array.isArray(d.matches)?d.matches:[]).filter(valid);
+    S.matches=raw.map(norm);
+    // Rewrite matches saved with the old "Normal" mode name once, so the file says Unranked too.
+    if(raw.some((m,i)=>m.mode!==S.matches[i].mode))saveMatches();
     applyState(d.state);
     const p={};for(const [k,v] of Object.entries(d.portraits||{}))if(okImg(v)||v==='')p[k]=v;S.portraits=p;
     setStatus('Saved on this PC');
@@ -1062,6 +1086,7 @@ async function boot(){
   updateDrop();
   if(auto.on)startWatch();else renderAuto();
   if(auto.detect)detStart();
+  if(API.update){API.update.onState(renderUpd);API.update.state().then(renderUpd).catch(()=>{})}
 }
 boot();
 }

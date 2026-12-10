@@ -223,11 +223,36 @@
 
     r.battleLines = B.length; r.supportLines = S.length;
     if (r.found && r.champion == null) r.champion = false;
-    if (T) {
-      const low = T.toLowerCase();
-      r.mode = /rank/.test(low) ? 'Ranked' : /event|custom|training|tutorial|private|practice/.test(low) ? 'Other' : /team|battle|match|solo|duo|trio/.test(low) ? 'Normal' : null;
-    }
+    if (T) r.mode = modeOf(T);
     return r;
+  }
+
+  // Edit distance, for words the OCR got slightly wrong ("Unrankcd", "Rankd").
+  function lev(a, b) {
+    const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+    for (let j = 1; j <= b.length; j++) d[0][j] = j;
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return d[a.length][b.length];
+  }
+
+  // The title reads "Team Battle - Ranked Match" or "Team Battle - Unranked Match".
+  // "Unranked" contains "ranked", so compare whole words, letting the OCR be off by a
+  // letter or two. Anything else that still reads like a results title is Other.
+  // Returns null when the title is too garbled to tell.
+  function modeOf(title) {
+    const w = title.toLowerCase().replace(/[^a-z]+/g, ' ').trim().split(' ').filter(Boolean);
+    const words = [...w, ...w.slice(1).map((x, i) => w[i] + x)];   // also "un ranked" -> "unranked"
+    let best = null;
+    for (const x of words) {
+      if (x.length < 4 || x.length > 10) continue;
+      const u = lev(x, 'unranked'), k = lev(x, 'ranked'), d = Math.min(u, k);
+      if (d > 2 || (k <= u && k > 1)) continue;   // "ranked" itself must be close: it's short
+      const m = u <= k ? 'Unranked' : 'Ranked';
+      if (!best || d < best.d || (d === best.d && m === 'Unranked')) best = { m, d };
+    }
+    if (best) return best.m;
+    return /battle|match|attle|atch|team|event|custom|training|tutorial|private|practice/.test(title.toLowerCase()) ? 'Other' : null;
   }
 
   // The results only show a K.O. row if you got one, and a Teammates Recovered
@@ -279,7 +304,7 @@
     return { hit: score >= 6, score, blank: bright / (SPOTS.length * 3) < 8 };
   }
 
-  const api = { fillZeros, prep, parse, rowLooks, rowPng, recheckDamage, confirmRow, damageLine, area, REF, isResults };
+  const api = { fillZeros, prep, parse, modeOf, rowLooks, rowPng, recheckDamage, confirmRow, damageLine, area, REF, isResults };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MHURReader = api;
 })(typeof window !== 'undefined' ? window : globalThis);

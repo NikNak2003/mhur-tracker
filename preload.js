@@ -30,6 +30,13 @@ contextBridge.exposeInMainWorld('mhur', {
   showFile: p => call('file:show', p),
   copyImage: png => call('clip:image', png),
   copyText: t => call('clip:text', t),
+  update: {
+    state: () => call('update:state'),
+    check: () => call('update:check'),
+    install: () => call('update:install'),
+    page: () => call('update:page'),
+    onState: cb => on('update:state', cb)
+  },
   info: () => call('app:info'),
   openData: () => call('app:openData')
 });

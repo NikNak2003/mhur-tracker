@@ -1,13 +1,14 @@
 // My Hero Ultra Rumble Tracker: desktop app (Electron main process).
 // Everything stays on this PC: matches and portraits are JSON files in the
 // app's data folder, and screenshots are read with on-device OCR.
-const { app, BrowserWindow, ipcMain, Notification, dialog, shell, clipboard, nativeImage, Menu, desktopCapturer, session } = require('electron');
+const { app, BrowserWindow, ipcMain, Notification, dialog, shell, clipboard, nativeImage, Menu, desktopCapturer, session, net } = require('electron');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const ocr = require('./ocr');
+const { createUpdater } = require('./updater');
 
 const MHUR_STEAM_APPID = '1607250';
 const ICON = path.join(__dirname, 'build', 'icon.png');
@@ -41,6 +42,9 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'File', submenu: [
       { label: 'Open data folder', click: () => shell.openPath(dataDir()) },
+      { type: 'separator' },
+      { label: 'Check for updates', click: manualCheck },
+      { label: 'Update automatically', type: 'checkbox', checked: updPrefs.auto, click: m => setAutoUpdate(m.checked) },
       { type: 'separator' }, { role: 'quit' }] },
     { role: 'editMenu' },
     { label: 'View', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] }
@@ -234,11 +238,62 @@ ipcMain.handle('clip:text', (e, t) => { clipboard.writeText(String(t)); return t
 ipcMain.handle('app:info', () => ({ version: app.getVersion(), dataDir: dataDir() }));
 ipcMain.handle('app:openData', () => shell.openPath(dataDir()));
 
+/* ---------------- updates ---------------- */
+// Checks GitHub for a newer release a few seconds after start and every 6 hours,
+// downloads the installer in the background, then installs it when you click
+// "Restart to update" or close the tracker. Turn it off in File > Update automatically.
+const updFile = () => path.join(userDir(), 'updates.json');
+const updPrefs = { auto: true };
+let updater = null, updTimer = null, updRestart = false;
+function sendUpd(s) { win && !win.isDestroyed() && win.webContents.send('update:state', s) }
+function loadUpdPrefs() { const v = readJson(updFile()); if (v && typeof v.auto === 'boolean') updPrefs.auto = v.auto }
+function startUpdates() {
+  updater = createUpdater({
+    version: app.getVersion(),
+    fetch: (u, o) => net.fetch(u, o),
+    dir: path.join(app.getPath('temp'), 'mhur-tracker-update'),
+    packaged: app.isPackaged,
+    launch: (f, args) => spawn(f, args, { detached: true, stdio: 'ignore' }).unref(),
+    onState: sendUpd,
+    log: (...a) => console.log(...a)
+  });
+  if (updPrefs.auto) autoChecks(true);
+}
+function autoChecks(on) {
+  clearTimeout(updTimer); clearInterval(updTimer); updTimer = null;
+  if (!on) return;
+  updTimer = setTimeout(() => { updater.check(); updTimer = setInterval(() => updater.check(), 6 * 3600 * 1000) }, 8000);
+}
+function setAutoUpdate(on) {
+  updPrefs.auto = !!on;
+  fsp.writeFile(updFile(), JSON.stringify(updPrefs)).catch(() => {});
+  autoChecks(updPrefs.auto);
+}
+async function manualCheck() {
+  if (!updater) return;
+  const s = await updater.check();
+  if (!win) return;
+  if (s.status === 'latest') dialog.showMessageBox(win, { type: 'info', message: "You're up to date", detail: `Version ${app.getVersion()} is the newest version.` });
+  else if (s.status === 'available') {
+    const r = await dialog.showMessageBox(win, { type: 'info', message: `Version ${s.version} is out`, detail: 'Download it from the release page.', buttons: ['Open download page', 'Later'], defaultId: 0, cancelId: 1 });
+    if (r.response === 0) shell.openExternal(s.page);
+  } else if (s.status === 'error') dialog.showMessageBox(win, { type: 'warning', message: "Couldn't check for updates", detail: `${s.error}. Check your internet connection, or download the newest version from the GitHub page.` });
+  else sendUpd(s);
+}
+ipcMain.handle('update:state', () => updater && updater.state());
+ipcMain.handle('update:check', () => updater ? updater.check() : null);
+ipcMain.handle('update:page', () => shell.openExternal(updater ? updater.state().page : 'https://github.com/NikNak2003/mhur-tracker/releases/latest'));
+ipcMain.handle('update:install', () => {
+  if (!updater || updater.state().status !== 'ready') return false;
+  updRestart = true; setTimeout(() => app.quit(), 150); return true;
+});
+
 /* ---------------- lifecycle ---------------- */
 app.on('second-instance', focusWin);
 app.whenReady().then(() => {
   fs.mkdirSync(dataDir(), { recursive: true });
   dailyBackup();
+  loadUpdPrefs();
   buildMenu();
   session.defaultSession.setDisplayMediaRequestHandler(async (req, cb) => {
     try {
@@ -248,6 +303,12 @@ app.whenReady().then(() => {
   });
   createWindow();
   setTimeout(() => ocr.warm(path.join(userDir(), 'ocr')), 4000); // load the reader early so the first read is quick
+  startUpdates();
 });
-app.on('will-quit', () => { ocr.stop() });
+app.on('will-quit', () => {
+  ocr.stop();
+  // A downloaded update installs on the way out: right away after "Restart to update",
+  // or quietly when you close the tracker (if updating automatically is on).
+  if (updater && (updRestart || updPrefs.auto)) updater.install(updRestart);
+});
 app.on('window-all-closed', () => app.quit());

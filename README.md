@@ -17,6 +17,7 @@ Turn on <b>auto-detect</b> and it logs your matches by itself, or press <b>F12</
 
 ## Contents
 
+- [What's new in 1.3.1](#whats-new-in-131)
 - [What's new in 1.3.0](#whats-new-in-130)
 - [What it does](#what-it-does)
 - [Download and install](#download-and-install)
@@ -30,6 +31,14 @@ Turn on <b>auto-detect</b> and it logs your matches by itself, or press <b>F12</
 - [How it was made](#how-it-was-made)
 - [Building it yourself](#building-it-yourself)
 - [Credits and license](#credits-and-license)
+
+## What's new in 1.3.1
+
+- **Unranked matches are tracked correctly:** auto-detect used to save Unranked matches as Ranked. It now tells Ranked and Unranked apart, and any other kind of match is saved as Other.
+- **"Normal" is now called "Unranked":** everywhere in the app, in CSV exports, and in your saved matches (they're renamed automatically the first time you open 1.3.1).
+- **Automatic updates:** the tracker checks GitHub for new versions, downloads them in the background and installs them when you restart or close it. You can turn this off in **File > Update automatically**, or check yourself with **File > Check for updates**.
+
+If auto-detect saved some of your Unranked matches as Ranked in 1.3.0, click **Edit** on each one (in Last match or on the character's match list), switch the mode to Unranked and save.
 
 ## What's new in 1.3.0
 
@@ -65,6 +74,8 @@ With **auto-detect (beta)** on, you don't have to do anything: stay on the resul
 - the game set to **English** (the reader looks for the English words on the results screen)
 - for auto-detect: the game in **borderless** or **windowed** mode if true full screen shows up blank to the tracker
 - for F12 screenshots: the **Steam overlay** turned on
+
+**Updating:** from 1.3.1 on, the tracker updates itself. To get to 1.3.1 from an older version, download and run the new installer over the old one. Your stats are kept, because they're saved in your AppData folder, not where the app is installed.
 
 You don't need to install anything else, and the app doesn't need the internet. The installer is about 150 MB because it includes its own text-reading engine and the browser engine the app runs on.
 
@@ -133,7 +144,7 @@ There's no chatbot or online service involved. Everything happens on your PC:
 1. **Find the rows.** The Rating tab always uses the same layout, so the tracker knows where the BATTLE and SUPPORT rows are. It scales that layout to 1080p, 1440p, 4K and ultrawide screens.
 2. **Clean them up.** It cuts out each row and turns the dark text black and everything else white, which removes the colored panels and most of the confetti.
 3. **Read the text.** [Tesseract](https://github.com/tesseract-ocr/tesseract), an open-source OCR engine that's been around for decades, turns the cleaned-up rows into text. It's the same kind of technology that turns a scanned page into text you can copy.
-4. **Apply simple rules.** The number before "Damage" is your damage, the number after "K.O. x" is your KOs, "Champion!!!" means you won, "Teammates Recovered: 812" is your healing, and "Survived for 18 m 33 s" is your match time. The title tells it Normal or Ranked.
+4. **Apply simple rules.** The number before "Damage" is your damage, the number after "K.O. x" is your KOs, "Champion!!!" means you won, "Teammates Recovered: 812" is your healing, and "Survived for 18 m 33 s" is your match time. The title tells it Ranked, Unranked or something else (saved as Other).
 5. **Double-check with the points column.** The game's points follow fixed formulas: damage points are damage × 1.5, KO points are KOs × 1000, and survival points are seconds × 3. When confetti hides a digit (like "4,146 Damage" when it was really 14,146), the tracker works out the real number from the points. If the number and its points still don't agree, it takes a second look at that row and tells you to double-check it.
 6. **Fill in zeros.** The results only show a K.O. row if you got a K.O., and a Teammates Recovered row if you healed someone. When those rows aren't there, the tracker sets them to 0. The exception is when the list on screen is full and the row might just be scrolled out of view.
 
@@ -154,7 +165,7 @@ There's no chatbot or online service involved. Everything happens on your PC:
 | Damage dealt | "11,611 Damage" |
 | Teammates Recovered | "Teammates Recovered: 812" (HP you healed for your team) |
 | Match time | "Survived for 18 m 33 s". This pauses while you're K.O.'d and waiting for a revive, so it's exactly how long you played the character. |
-| Mode | the title: Ranked, or Normal |
+| Mode | the title: Ranked, Unranked, or Other for anything else |
 
 From those, each character gets time played, average time survived, matches, champion wins, win rate, KOs, damage and Teammates Recovered per match (with totals and bests), your last 20 results and a breakdown by mode.
 
@@ -175,6 +186,7 @@ From those, each character gets time played, average time survived, matches, cha
 - The tracker never touches the game: no memory reading, no game files, no network traffic, no overlay or injection.
 - It only reads your results screen, and only while the tracker is open. With F12, that's screenshots you take yourself, from My Hero Ultra Rumble's screenshot folder (or a folder you choose). With auto-detect on, it looks at the game's window once a second, the same way screen sharing works. Those pictures stay in memory for a moment and are never saved.
 - Nothing is uploaded. No account, no ads, no tracking. It works with the internet off.
+- The only time it goes online is to check GitHub for a new version of the tracker (a few seconds after it opens, then every 6 hours) and download it. That only downloads; nothing about you or your matches is sent. Turn it off with **File > Update automatically**.
 - It doesn't give you any information during a match. It only records what the results screen already showed you.
 
 This is an unofficial fan project and isn't endorsed by Bandai Namco or Byking. It doesn't interact with the game in any way; auto-detect only looks at what's already on your screen. Use it at your own discretion.
