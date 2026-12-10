@@ -17,6 +17,7 @@ Turn on <b>auto-detect</b> and it logs your matches by itself, or press <b>F12</
 
 ## Contents
 
+- [What's new in 1.4.0](#whats-new-in-140)
 - [What's new in 1.3.1](#whats-new-in-131)
 - [What's new in 1.3.0](#whats-new-in-130)
 - [What it does](#what-it-does)
@@ -31,6 +32,12 @@ Turn on <b>auto-detect</b> and it logs your matches by itself, or press <b>F12</
 - [How it was made](#how-it-was-made)
 - [Building it yourself](#building-it-yourself)
 - [Credits and license](#credits-and-license)
+
+## What's new in 1.4.0
+
+- **It picks your character for you (beta):** with auto-detect on, choose your character in the game as usual. The tracker reads the name and battle style from the character select screen and switches "Playing" by itself. Browsed someone and pressed Close? Your player card in the lobby tells it you didn't switch.
+- **Check for updates** is now at the bottom of the Tracker tab, next to the version number.
+- **Roster:** Denki Kaminari's Spark style is out now.
 
 ## What's new in 1.3.1
 
@@ -83,7 +90,9 @@ You don't need to install anything else, and the app doesn't need the internet. 
 
 ### 1. Pick your character
 
-On the **Tracker** tab, click **Pick** (or **Change**) next to "Playing" and choose the character and battle style you're using. The results screen doesn't say who you played, so this is the one thing you set yourself. Change it whenever you switch characters.
+On the **Tracker** tab, click **Pick** (or **Change**) next to "Playing" and choose the character and battle style you're using. The results screen doesn't say who you played, so the tracker needs to know.
+
+With auto-detect on (step 2), you can skip this: choose your character in the game as usual and the tracker picks it up from the character select screen, then shows "Playing … (picked from the game)". You can still change it by hand any time, or turn this off with **Pick my character from the character select screen**.
 
 ### 2. Turn on auto-detect (beta)
 
@@ -155,6 +164,7 @@ There's no chatbot or online service involved. Everything happens on your PC:
 3. **When it finds the results screen,** it reads it the same way as a screenshot (above).
 4. **It only saves by itself when it's sure.** Every number has to match its points: damage × 1.5, KOs × 1000, seconds × 3, and Teammates Recovered equal to its points. After a win, confetti can hide some of those, so it keeps looking at just those rows once a second, for up to 15 seconds, until each one has been seen clearly. Anything it can't confirm goes to the to-check list instead.
 5. **It reads each match once.** It doesn't look for new results until the results screen has been gone for a few seconds, and it skips results that match a match you already have.
+6. **It also watches for the character select screen.** When the panel with the role, battle style and name is showing, it reads it (only when it changes, so browsing costs a quick read per character). The panel's color gives the role, and the name and battle style have to match a character in the tracker's list. When you're back in the lobby, it reads your player card: if the card's battle style and color match the last character you looked at, you picked them; if they still match the one you had, you pressed Close.
 
 ## What it tracks
 
@@ -194,11 +204,12 @@ This is an unofficial fan project and isn't endorsed by Bandai Namco or Byking. 
 ## Limitations
 
 - **Windows and Steam only.** There's no console, Mac or Epic version.
-- **English only.** The reader looks for the English words on the results screen.
+- **English only.** The reader looks for the English words on the results screen and the character select screen.
 - **Auto-detect is in beta.** It has been tested in real matches, but on one PC so far. If it misses results screens or reads something wrong on your setup, please open an issue.
 - **Auto-detect needs to see the game.** If the game runs in true full screen and the tracker says the window looks blank, switch the game to borderless or windowed mode.
 - **Full-screen screenshots only.** A cropped snip won't read. Steam's F12 or Win+Print Screen both work.
-- **You pick the character.** The results screen doesn't show who you played.
+- **Picking your character from the game is in beta.** It needs the game in English and auto-detect on. If you browse a character with the same role and battle style name as yours (two Assault "Original" styles, say) and then press Close, the lobby card looks the same either way, so it may switch to the one you looked at. If that happens, change it back by hand.
+- **Without auto-detect, you pick the character.** The results screen doesn't show who you played.
 - **8 rows at a time.** The BATTLE and SUPPORT lists show 8 rows. If a stat's row is scrolled out of view, the tracker leaves it blank for you to fill in instead of guessing.
 - **It can misread.** Auto-detect only saves on its own when every number matches its points; otherwise it asks you. When you check a match yourself (or use F12), glance at the highlighted numbers before saving.
 - **Tested screen sizes:** 1080p, 1440p, 4K and ultrawide screenshots, plus a laptop screen. Other shapes should work, but if yours doesn't, please open an issue with a screenshot.

@@ -304,7 +304,173 @@
     return { hit: score >= 6, score, blank: bright / (SPOTS.length * 3) < 8 };
   }
 
-  const api = { fillZeros, prep, parse, modeOf, rowLooks, rowPng, recheckDamage, confirmRow, damageLine, area, REF, isResults };
+  /* ---------- character select screen and lobby card ----------
+     For "Who are you playing?": the character select screen shows a panel with
+     the role, battle style and name of the character you're looking at, and
+     the lobby shows your player card with your battle style. Both measured at
+     1920x1080 like the results screen. */
+  const CHAR = {
+    label: [1330, 1490, 852, 882],        // "Battle Style" pill: white text on grey
+    roleBar: [1040, 1075, 846, 880],      // its colour is the role
+    style: [1500, 1888, 840, 885],
+    name: [950, 1700, 888, 975],
+    lobbyBtn: [860, 1100, 838, 862],      // the white "Change Character" button
+    lobbyLabel: [916, 1024, 582, 600],    // the card's small "Battle Style" label
+    lobbyColor: [812, 840, 664, 700],     // card colour is the role
+    lobbyStyle: [808, 1012, 612, 660],
+    okBtn: [1700, 1780, 1020, 1040]       // grey when the character shown is the one you already have
+  };
+  let scratch = null;
+  // Pixels of one box, at the game's own size up to 1080p (scaling a small game up
+  // blurs thin white text below the brightness we count).
+  function box(src, A, b, k) {
+    k = k || Math.min(1, A.s);
+    const [x0, x1, y0, y1] = b, w = Math.max(1, Math.round((x1 - x0) * k)), h = Math.max(1, Math.round((y1 - y0) * k));
+    if (!scratch) scratch = document.createElement('canvas');
+    if (scratch.width < w) scratch.width = w; if (scratch.height < h) scratch.height = h;
+    const x = scratch.getContext('2d', { willReadFrequently: true });
+    x.drawImage(src, A.ox + x0 * A.s, A.oy + y0 * A.s, (x1 - x0) * A.s, (y1 - y0) * A.s, 0, 0, w, h);
+    return x.getImageData(0, 0, w, h).data;
+  }
+  function stats(d) {
+    const ch = [[], [], []]; let white = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      ch[0].push(d[i]); ch[1].push(d[i + 1]); ch[2].push(d[i + 2]); n++;
+      if (Math.min(d[i], d[i + 1], d[i + 2]) > 170) white++;
+    }
+    return { med: ch.map(a => { a.sort((p, q) => p - q); return a[a.length >> 1] }), white: white / Math.max(1, n) };
+  }
+  // Role from a bar's colour: Assault yellow, Strike red, Technical purple, Rapid teal, Support green.
+  function roleOf([r, g, b]) {
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    if (mx - mn < 40) return null;
+    let h = mx === r ? ((g - b) / (mx - mn)) % 6 : mx === g ? (b - r) / (mx - mn) + 2 : (r - g) / (mx - mn) + 4;
+    h = (h * 60 + 360) % 360;
+    return h < 20 || h >= 335 ? 'S' : h < 75 ? 'A' : h < 140 ? 'P' : h < 205 ? 'R' : h >= 255 ? 'T' : null;
+  }
+  // A tiny greyscale thumbnail, to notice when the panel shows someone new.
+  function sig(src, A, b) {
+    const d = box(src, A, b, 0.06), out = [];
+    for (let i = 0; i < d.length; i += 4) out.push((d[i] + d[i + 1] + d[i + 2]) / 3 | 0);
+    return out;
+  }
+  const sigDiff = (a, b) => !a || !b || a.length !== b.length ? 999 : a.reduce((t, v, i) => t + Math.abs(v - b[i]), 0) / a.length;
+
+  // { kind: 'select' | 'lobby', role, sig } or null.
+  function charScreen(src, w, h) {
+    w = w || src.width; h = h || src.height;
+    if (!w || !h) return null;
+    const A = area(w, h);
+    const lab = stats(box(src, A, CHAR.label)).white;
+    if (lab >= 0.06 && lab <= 0.24) {
+      const role = roleOf(stats(box(src, A, CHAR.roleBar)).med);
+      if (role) {
+        const ok = stats(box(src, A, CHAR.okBtn)).med, okGrey = Math.max(...ok) < 185 && Math.max(...ok) - Math.min(...ok) < 30;
+        return { kind: 'select', role, okGrey, sig: [...sig(src, A, CHAR.name), ...sig(src, A, CHAR.style)] };
+      }
+    }
+    if (stats(box(src, A, CHAR.lobbyBtn)).white >= 0.4) {
+      const l2 = stats(box(src, A, CHAR.lobbyLabel)).white;
+      if (l2 >= 0.02 && l2 <= 0.25) return { kind: 'lobby', role: roleOf(stats(box(src, A, CHAR.lobbyColor)).med), sig: sig(src, A, CHAR.lobbyStyle) };
+    }
+    return null;
+  }
+
+  // Black-on-white strips to read. White text only for the name (it sits on character art);
+  // for the rest, whichever of light or dark is rarer is the text (dark on yellow, white on purple).
+  function charStrip(src, A, b, whiteOnly, cutArt) {
+    const [x0, x1, y0, y1] = b, k = 2, w = Math.round((x1 - x0) * k), h = Math.round((y1 - y0) * k);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+    x.drawImage(src, A.ox + x0 * A.s, A.oy + y0 * A.s, (x1 - x0) * A.s, (y1 - y0) * A.s, 0, 0, w, h);
+    const id = x.getImageData(0, 0, w, h), d = id.data, n = d.length / 4, g = new Uint8Array(n);
+    for (let i = 0; i < n; i++) g[i] = whiteOnly ? Math.min(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) : (d[i * 4] * 299 + d[i * 4 + 1] * 587 + d[i * 4 + 2] * 114) / 1000;
+    let t = 190, light = true;
+    if (!whiteOnly) {   // Otsu's threshold
+      const hist = new Array(256).fill(0); for (const v of g) hist[v]++;
+      let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
+      let wb = 0, sb = 0, best = -1;
+      for (let i = 0; i < 256; i++) {
+        wb += hist[i]; if (!wb) continue; const wf = n - wb; if (!wf) break;
+        sb += i * hist[i]; const mb = sb / wb, mf = (sum - sb) / wf, v = wb * wf * (mb - mf) * (mb - mf);
+        if (v > best) { best = v; t = i }
+      }
+      let hi = 0; for (const v of g) if (v > t) hi++;
+      light = hi < n / 2;
+    }
+    for (let i = 0; i < n; i++) { const txt = light ? g[i] > t : g[i] <= t; d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = txt ? 0 : 255; d[i * 4 + 3] = 255 }
+    if (cutArt) { const cut = artStart(d, w, h, k); if (cut) for (let y = 0; y < h; y++) d.fill(255, (y * w + cut) * 4, (y + 1) * w * 4) }
+    x.putImageData(id, 0, 0);
+    return c;
+  }
+  // The name starts at the left of its bar and character art can poke in from the right
+  // (Nejire's turns "Nejire Hado" into gibberish). Returns the column where the first gap
+  // wider than any space between words starts, or 0 if there isn't one.
+  function artStart(d, w, h, k) {
+    const y0 = Math.round(h * 0.2), gapMin = 50 * k, minName = 60 * k;
+    let start = -1, run = 0;
+    for (let cx = 0; cx < w; cx++) {
+      let ink = 0;
+      for (let y = y0; y < h && ink < 2; y++) if (d[(y * w + cx) * 4] === 0) ink++;
+      if (ink < 2) { if (start >= 0) run++; continue }
+      if (start < 0) start = cx;
+      else if (run >= gapMin && cx - run - start >= minName) return cx - run + (run >> 2);
+      run = 0;
+    }
+    return 0;
+  }
+  // PNGs to read: select -> [style, name], lobby -> [style]
+  async function charPngs(src, kind) {
+    const A = area(src.width, src.height);
+    const parts = kind === 'select' ? [charStrip(src, A, CHAR.style), charStrip(src, A, CHAR.name, true, true)] : [charStrip(src, A, CHAR.lobbyStyle)];
+    return Promise.all(parts.map(c => toPng(stack([c]))));
+  }
+
+  const squash = s => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g, '');
+  // Closest fit of `want` anywhere in `text`, as a share of want's length.
+  function within(want, text) {
+    let d = Infinity;
+    for (let i = 0; i <= Math.max(0, text.length - want.length + 1); i++)
+      for (const dl of [-1, 0, 1]) d = Math.min(d, lev(text.slice(i, i + want.length + dl), want));
+    return d / Math.max(1, want.length);
+  }
+  // roster: [{ id, name, alt, role, game }] (game: the in-game spelling when it differs).
+  // Returns the roster id whose name starts the OCR text and whose battle style
+  // and role match, preferring the most specific name ("Izuku Midoriya OFA" over "Izuku Midoriya").
+  function matchChar(roster, nameText, styleText, role) {
+    const n = squash(nameText), st = squash(styleText);
+    if (st.length < 3) return null;
+    let best = null;
+    for (const c of roster) {
+      if (role && c.role && c.role !== role) continue;
+      const want = squash(c.alt) || 'original', ds = within(want, st);
+      if (ds > 0.34) continue;
+      for (const nm of [c.name, c.game]) {
+        const k = squash(nm); if (k.length < 3 || n.length < 3) continue;
+        let d = Infinity;
+        // the name starts the bar, but character art can add a few stray letters before it
+        for (let off = 0; off <= Math.min(12, Math.max(0, n.length - k.length + 1)); off++) for (const dl of [-1, 0, 1]) d = Math.min(d, lev(n.slice(off, off + k.length + dl), k));
+        if (d > Math.max(1, Math.round(k.length * 0.25))) continue;
+        const score = k.length - d * 3 - ds * want.length * 2;
+        if (!best || score > best.score) best = { id: c.id, score };
+      }
+    }
+    if (best) return best.id;
+    // Name unreadable: a battle style only one character in this role has ("Fairy") is enough.
+    const hits = roster.filter(c => (!role || !c.role || c.role === role) && squash(c.alt).length >= 4 &&
+      st.length <= squash(c.alt).length * 1.5 + 4 && within(squash(c.alt), st) <= 0.2);
+    return hits.length === 1 ? hits[0].id : null;
+  }
+  // Does the lobby card's battle style (often cut off, sometimes scrolling) fit this one?
+  function lobbyFits(text, alt) {
+    const t = squash(text), want = squash(alt) || 'original';
+    if (t.length < 4) return null;     // couldn't read it
+    return within(t.slice(0, want.length), want) <= 0.3 || within(want, t) <= 0.3;
+  }
+
+  const api = { fillZeros, prep, parse, modeOf, rowLooks, rowPng, recheckDamage, confirmRow, damageLine, area, REF, isResults,
+    charScreen, charPngs, matchChar, lobbyFits, roleOf, sigDiff, CHAR };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MHURReader = api;
 })(typeof window !== 'undefined' ? window : globalThis);

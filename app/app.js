@@ -30,7 +30,7 @@ const RAW=[
 ['kirishima','Eijiro Kirishima','','A','H'],['kirishima-red','Eijiro Kirishima','Red Drive','S','H'],
 ['yaoyorozu','Momo Yaoyorozu','','P','H'],['yaoyorozu-emc','Momo Yaoyorozu','Electromagnetic Cannon','S','H','Upcoming'],
 ['tokoyami','Fumikage Tokoyami','','A','H'],
-['kaminari','Denki Kaminari','','S','H'],['kaminari-lightning','Denki Kaminari','Lightning','T','H'],['kaminari-spark','Denki Kaminari','Spark','R','H','Out Dec 9'],
+['kaminari','Denki Kaminari','','S','H'],['kaminari-lightning','Denki Kaminari','Lightning','T','H'],['kaminari-spark','Denki Kaminari','Spark','R','H'],
 ['jiro','Kyoka Jiro','','A','H'],['shinso','Hitoshi Shinso','','S','H'],['monoma','Neito Monoma','','T','H'],
 ['kendo','Itsuka Kendo','','A','H'],['kendo-twin','Itsuka Kendo','Twin Palm Strike','S','H'],
 ['shiozaki','Ibara Shiozaki','','P','H'],
@@ -55,7 +55,9 @@ const RAW=[
 ['compress','Mr. Compress','','P','V'],['kurogiri','Kurogiri','','P','V'],['nagant','Lady Nagant','','S','V'],['gentle','Gentle Criminal','','T','V'],
 ['overhaul','Overhaul','','P','V'],['overhaul-bp','Overhaul','Blighted Precipice','A','V']];
 const ALIAS={'Izuku Midoriya':'deku','Izuku Midoriya (OFA)':'deku ofa one for all','Katsuki Bakugo':'kacchan ground zero bakugou','Ochaco Uraraka':'uravity','Tenya Iida':'ingenium','Shoto Todoroki':'shoto','Shoto Todoroki (Phosphor)':'shoto phosphor','Tsuyu Asui':'froppy tsu','Eijiro Kirishima':'red riot','Momo Yaoyorozu':'creati momo','Fumikage Tokoyami':'tsukuyomi dark shadow','Denki Kaminari':'chargebolt','Kyoka Jiro':'earphone jack jirou','Mirio Togata':'lemillion','Tamaki Amajiki':'suneater','Shota Aizawa':'eraser head eraserhead','All Might':'am','Armored All Might':'armored am','Tomura Shigaraki':'shigi shiggy tomura','All For One':'afo','All For One (Young)':'young afo yafo youth','Toya Todoroki':'dabi toya','Dabi':'toya','Overhaul':'chisaki haul','Mt. Lady':'mount lady','Himiko Toga':'toga','Lady Nagant':'nagant','Hitoshi Shinso':'shinsou','Mr. Compress':'compress'};
-const ROSTER=RAW.map(([id,name,alt,role,side,soon])=>({id,name,alt,role,side,soon:soon||''}));
+// How the game spells a name on the character select screen, where it differs from ours.
+const GAME_NAME={'afo-young':'All For One <Youth age>','deku-ofa':'Izuku Midoriya OFA','deku-ofa-rising':'Izuku Midoriya OFA'};
+const ROSTER=RAW.map(([id,name,alt,role,side,soon])=>({id,name,alt,role,side,soon:soon||'',game:GAME_NAME[id]||''}));
 
 let S={matches:[],last:null,mode:'Unranked',custom:[],portraits:{}};
 const ui={filter:'All',sort:'time',sel:null,hist:'all',histN:25,prole:'All',hrole:'All',heroN:25};
@@ -140,7 +142,9 @@ function renderMatch(){
     :auto.on&&watching?`Press ${shotKeys()} on the Rating tab of the results screen.<small>The tracker reads your stats and match time on its own, then you check and save.</small>`
     :'Screenshot the Rating tab of the results screen and paste it here.<small>Or turn on auto screenshots and just press F12.</small>';
   $('#steps').innerHTML=[
-    [c?'Check you\'re on the right character.':'Pick the character you\'re playing above.','<small>The results screen doesn\'t say who you played, so change it above when you switch.</small>'],
+    auto.detect&&auto.pickChar!==false
+      ?[c?'Check you\'re on the right character.':'Pick your character in the game.','<small>Auto-detect (beta) picks it up when you choose a character on the game\'s character select screen. If it\'s ever wrong, change it above.</small>']
+      :[c?'Check you\'re on the right character.':'Pick the character you\'re playing above.','<small>The results screen doesn\'t say who you played, so change it above when you switch.</small>'],
     ['Play your match.','<small>No timer needed: the results show how long you survived.</small>'],
     [shot,'']].map(([t,sm],i)=>`<li><span class="num" aria-hidden="true">${i+1}</span><span class="txt">${t}${sm}</span></li>`).join('');
   renderQueue();
@@ -864,6 +868,17 @@ $('#impBtn').onclick=async()=>{
   toast(bits.join(', ')+(r.skipped?`. Skipped ${r.skipped} already here.`:'.'));
 };
 $('#dataBtn').onclick=()=>API.openData();
+API.info?.().then(i=>{if(i&&i.version)$('#verNum').textContent=i.version}).catch(()=>{});
+$('#updBtn').onclick=async()=>{
+  if(!API.update)return toast("This copy can't check for updates.");
+  const b=$('#updBtn');b.disabled=true;b.textContent='Checking…';
+  try{
+    const s=await API.update.check();updHide=null;renderUpd(s);
+    if(!s)toast("Couldn't check for updates.");
+    else if(s.status==='latest')toast("You're up to date.");
+    else if(s.status==='error')toast("Couldn't check for updates: "+s.error);
+  }finally{b.disabled=false;b.textContent='Check for updates'}
+};
 document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;for(const id of ['clearOv','shareOv','cropOv','pickOv','logOv'])if(!$('#'+id).hidden){close(id);break}});
 const cropping=()=>!$('#cropOv').hidden;
 document.addEventListener('paste',e=>{const fs=[...(e.clipboardData?.files||[])].filter(f=>/^image\//.test(f.type));if(!fs.length)return;e.preventDefault();if(cropping())loadCrop(fs[0]);else addShots(fs)});
@@ -949,6 +964,7 @@ function detHtml(){
       h+='<p class="sm mute">Which window is the game?</p><div class="row">'+det.list.map((s,i)=>`<button class="btn" type="button" data-a="detUse:${i}">${esc(s.screen?'Whole screen: '+s.name:s.name)}</button>`).join('')+'<button class="link" type="button" data-a="detCancel">Cancel</button></div>';
     }else h+='<div class="row"><button class="link" type="button" data-a="detPick">Pick the game window</button><button class="link" type="button" data-a="detOff">Turn off</button></div>';
     h+=`<label class="chk"><input type="checkbox" id="detSave" ${auto.autoSave!==false?'checked':''}> Save automatically when the numbers check out</label>`;
+    h+=`<label class="chk"><input type="checkbox" id="detChar" ${auto.pickChar!==false?'checked':''}> Pick my character from the character select screen</label>`;
   }
   return h+'</div>';
 }
@@ -1004,7 +1020,9 @@ async function detTick(){
   if(det.busy||!det.stream)return;det.busy=true;
   try{
     const b=await grab();if(!b)return;
-    const r=MHURReader.isResults(b);b.close?.();
+    const r=MHURReader.isResults(b);
+    if(!r.hit&&auto.pickChar!==false)await pickTick(b).catch(e=>console.warn('[pick]',e));
+    b.close?.();
     det.blank=r.blank?det.blank+1:0;
     if(det.phase==='watching'){if(r.hit){if(++det.hits>=2)await detRead()}else det.hits=0}
     // Only look for a new results screen after this one has been gone for 4 seconds in a row,
@@ -1012,6 +1030,82 @@ async function detTick(){
     else if(det.phase==='cooldown'){if(r.hit)det.miss=0;else if(++det.miss>=4){det.phase='watching';det.hits=0}}
   }finally{det.busy=false;detLine()}
 }
+/* ---------- picking your character from the game ----------
+   The character select screen shows a panel with the role, battle style and name of
+   whoever you're looking at. We read it each time it changes; the last one you looked
+   at is probably who you picked. Back in the lobby, your player card's battle style and
+   colour tell us whether you pressed OK (it matches that character) or Close (it still
+   matches who you had when you opened the screen).
+   Reading takes a moment, so it happens in the background: the once-a-second look at
+   the game carries on meanwhile, and a quick trip through the lobby isn't missed. */
+const pk={ses:null,seen:0,lastKind:null};
+const pickRoster=()=>[...ROSTER,...(S.custom||[])];
+async function pickTick(b){
+  const sc=MHURReader.charScreen(b),now=Date.now();
+  let s=pk.ses;
+  if(s&&s.open&&now-pk.seen>20000)s.open=false;         // wandered off somewhere else
+  if(!sc)return;
+  const prev=pk.lastKind;pk.lastKind=sc.kind;pk.seen=now;
+  if(sc.kind==='select'){
+    // Every visit to the select screen starts fresh: it opens on who you have now.
+    if(!s||!s.open||prev==='lobby')s=pk.ses={open:true,first:null,firstAt:now,cand:null,sig:null,id:undefined,readAt:0,lobbyTries:0,reading:0,lobbyQueued:false};
+    // Same panel as last time: nothing new to read (a failed read is retried every 2 seconds).
+    if(MHURReader.sigDiff(sc.sig,s.sig)<6&&(s.id!==null||now-s.readAt<2000))return;
+    s.sig=sc.sig;s.id=undefined;s.readAt=now;
+    pkQueue({kind:'select',ses:s,sig:sc.sig,role:sc.role,okGrey:sc.okGrey,at:now,pngs:await MHURReader.charPngs(b,'select')});
+    return;
+  }
+  // lobby: settle what the select screen was about, once its reads are in
+  if(!s||!s.open||s.lobbyQueued||!(s.cand||s.reading))return;
+  s.lobbyQueued=true;
+  pkQueue({kind:'lobby',ses:s,role:sc.role,pngs:await MHURReader.charPngs(b,'lobby')});
+}
+// One read at a time, in order. A panel you've already scrolled past is dropped
+// if its read hasn't started yet, so flicking through characters can't pile up work
+// (the one the screen opened on is kept: it says who you had).
+const pkQ=[];let pkBusy=false;
+function pkQueue(j){
+  const l=pkQ[pkQ.length-1];
+  if(j.kind==='select'&&l&&l.kind==='select'&&l.ses===j.ses&&!l.okGrey)pkQ[pkQ.length-1]=j;
+  else{pkQ.push(j);if(j.kind==='select')j.ses.reading++}
+  if(!pkBusy)pkRun();
+}
+async function pkRun(){
+  pkBusy=true;
+  while(pkQ.length){
+    const j=pkQ.shift();
+    try{await(j.kind==='select'?pkSelect(j):pkLobby(j))}catch(e){console.warn('[pick]',e)}
+    if(j.kind==='select')j.ses.reading--;else j.ses.lobbyQueued=false;
+  }
+  pkBusy=false;
+}
+async function pkSelect(j){
+  const s=j.ses,t=await API.ocr(j.pngs);
+  const id=MHURReader.matchChar(pickRoster(),t[1],t[0],j.role);
+  if(s.sig===j.sig)s.id=id;
+  if(!id)return;
+  // The screen opens on the character you have now, with its OK button greyed out:
+  // that's who you're playing, whatever the tracker thought.
+  if(!s.first&&j.at-s.firstAt<4000&&j.okGrey){s.first=id;autoPick(id)}
+  s.cand=id;
+}
+async function pkLobby(j){
+  const s=j.ses;if(!s.open||!s.cand)return;
+  const t=(await API.ocr(j.pngs))[0];
+  if(!s.open)return;
+  const fits=id=>{const c=byId(id);if(!c)return false;if(j.role&&c.role&&j.role!==c.role)return false;return MHURReader.lobbyFits(t,c.alt)};
+  const cf=fits(s.cand),ff=s.first&&s.first!==s.cand?fits(s.first):false;
+  if(cf===null||ff===null){if(++s.lobbyTries<4)return}  // couldn't read the card yet; try the next second
+  s.open=false;
+  const id=cf?s.cand:ff?s.first:null;
+  if(id)autoPick(id);
+}
+function autoPick(id){
+  if(!byId(id)||S.last===id)return;
+  S.last=id;saveState();renderMatch();
+  toast('Playing '+label(byId(id))+' (picked from the game)');
+}
+
 // One more frame of the results screen for readShots' extra looks; null once it's gone.
 det.nextFrame=async()=>{if(!det.stream)return null;await sleep(1000);const b=await grab();if(!b)return null;if(!MHURReader.isResults(b).hit){b.close?.();return null}return b};
 async function detRead(){
@@ -1038,7 +1132,8 @@ async function detRead(){
   if(!$('#logOv').hidden){det.pending=files;notify('New results found. Save or close the last match in the tracker and this one will be read next.');return}
   addShots(files,{auto:true,detect:true});
 }
-document.addEventListener('change',e=>{if(e.target&&e.target.id==='detSave'){auto.autoSave=e.target.checked;saveAuto();renderMatch()}});
+document.addEventListener('change',e=>{if(e.target&&e.target.id==='detSave'){auto.autoSave=e.target.checked;saveAuto();renderMatch()}
+  if(e.target&&e.target.id==='detChar'){auto.pickChar=e.target.checked;if(pk.ses)pk.ses.open=false;saveAuto();renderMatch()}});
 async function detAct(a){
   if(a==='detOn'){auto.detect=true;saveAuto();detStart();renderMatch()}
   else if(a==='detOff'){auto.detect=false;saveAuto();detStop();renderAuto();renderMatch()}
