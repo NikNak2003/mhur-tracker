@@ -117,6 +117,12 @@
     return i === a.length;
   }
   const lines = t => (t || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  // true when a and b are one digit apart: one digit changed, dropped or added
+  // (the big points font can turn a 7 into a 1, or a slashed 0 into an 8 or nothing)
+  function oneOff(a, b) {
+    if (a == null || b == null) return false;
+    return lev(String(a), String(b)) === 1;
+  }
 
   const okDmg = (d, P) => d != null && P != null && Math.floor(d * 1.5) === P;
   // "11,611 Damage 17416": label number before "Dam", points after it
@@ -144,7 +150,8 @@
   const CONFETTI = 'Confetti covered part of the damage number, so it was worked out from the points next to it.';
   function settle(r, pairs) {
     const d = settleDamage(pairs);
-    r.damage = d.v; r.dmgOk = !!d.ok;
+    r.damage = d.v; r.dmgOk = !!d.ok; r.dmgFixed = !!d.fixed;
+    r.dmgNear = !d.ok && d.v != null && pairs.some(p => p && p.L === d.v && oneOff(Math.floor(d.v * 1.5), p.P));
     r.notes = r.notes.filter(n => n !== CONFETTI); r.check = r.check.filter(k => k !== 'dmg');
     if (d.fixed) r.notes.push(CONFETTI);
     if (d.v != null && !d.ok && pairs.some(p => p.P != null)) r.check.push('dmg');
@@ -154,9 +161,14 @@
   // confetti hid: the last number on the row is the points.
   const POINTS = { kos: v => v * 1000, survived: v => v * 3, recovered: v => v };
   const OKKEY = { kos: 'kosOk', survived: 'survOk', recovered: 'recOk' };
+  const NEARKEY = { kos: 'kosNear', survived: 'survNear', recovered: 'recNear' };
   function confirmRow(r, field, texts) {
     const want = POINTS[field](r[field]);
-    for (const t of texts) { const n = nums((t || '').replace(/[‘’'`"“”]/g, '')); if (n.length && n[n.length - 1] === want) { r[OKKEY[field]] = true; return true } }
+    for (const t of texts) {
+      const n = nums((t || '').replace(/[‘’'`"“”]/g, '')), last = n.length ? n[n.length - 1] : null;
+      if (last === want) { r[OKKEY[field]] = true; return true }
+      if (oneOff(want, last)) r[NEARKEY[field]] = true;
+    }
     return false;
   }
   function recheckDamage(r, texts) {
@@ -191,18 +203,19 @@
         let v = L;
         if (P != null && P % 1000 === 0 && P > 0 && P / 1000 !== L) {
           const k = P / 1000;
-          if (k > L && inside(L, k)) { v = k; r.notes.push('Confetti covered part of the K.O. number, so it was worked out from the points.') }
+          if (k > L && inside(L, k)) { v = k; r.kosFixed = true; r.notes.push('Confetti covered part of the K.O. number, so it was worked out from the points.') }
           else r.check.push('kos');
         }
-        r.kos = v; r.kosOk = P != null && P % 1000 === 0 && P / 1000 === v; r.kosLine = bi; r.found++; continue;
+        r.kos = v; r.kosOk = P != null && P % 1000 === 0 && P / 1000 === v; r.kosNear = !r.kosOk && oneOff(v * 1000, P) && String(P).startsWith(String(v)); r.kosLine = bi; r.found++; continue;
       }
       // "Survived for 18 m 33 s 3339": points are always the seconds x 3
       if (/surv\w*\s*f?or/i.test(l) && r.survived == null) {
         m = l.match(/surv\w*\s*f?or\s*(\d{1,2})\s*m\D{0,3}(\d{1,2})/i);
         const P = pts != null && pts % 3 === 0 && pts >= 30 ? pts / 3 : null;
         let v = m && Number(m[2]) < 60 ? Number(m[1]) * 60 + Number(m[2]) : null;
-        if (v == null || (P != null && P !== v && P > v && inside(Math.floor(v / 60), Math.floor(P / 60)))) v = P;
-        r.survived = v; r.survOk = P != null && v === P; r.survLine = bi; r.found++; continue;
+        // (points just one digit off the time read: the points font, not confetti, so keep the time)
+        if (v == null || (P != null && P !== v && P > v && !oneOff(v * 3, pts) && inside(Math.floor(v / 60), Math.floor(P / 60)))) { r.survFixed = v !== P; v = P }
+        r.survived = v; r.survOk = P != null && v === P; r.survNear = !r.survOk && v != null && oneOff(v * 3, pts); r.survLine = bi; r.found++; continue;
       }
     }
 
@@ -217,8 +230,8 @@
       if (!ns.length) continue;
       let L = ns[0], P = ns.length > 1 ? ns[ns.length - 1] : null;
       let v = L;
-      if (P != null && P > L && inside(L, P)) { v = P; r.notes.push('Confetti covered part of the Teammates Recovered number, so it was taken from the points.') }
-      r.recovered = v; r.recOk = P != null && v === P; r.recLine = si; r.found++; break;
+      if (P != null && P > L && inside(L, P)) { v = P; r.recFixed = true; r.notes.push('Confetti covered part of the Teammates Recovered number, so it was taken from the points.') }
+      r.recovered = v; r.recOk = P != null && v === P; r.recNear = !r.recOk && oneOff(v, P); r.recLine = si; r.found++; break;
     }
 
     r.battleLines = B.length; r.supportLines = S.length;
@@ -314,11 +327,16 @@
     roleBar: [1040, 1075, 846, 880],      // its colour is the role
     style: [1500, 1888, 840, 885],
     name: [950, 1700, 888, 975],
-    lobbyBtn: [860, 1100, 838, 862],      // the white "Change Character" button
-    lobbyLabel: [916, 1024, 582, 600],    // the card's small "Battle Style" label
-    lobbyColor: [812, 840, 664, 700],     // card colour is the role
-    lobbyStyle: [808, 1012, 612, 660],
     okBtn: [1700, 1780, 1020, 1040]       // grey when the character shown is the one you already have
+  };
+  // Your player card in the lobby is the one with the white "Change Character" button. Solo,
+  // duos and team lobbies put it in different places, but the card is laid out the same around
+  // its button, so find the button and read the card from there.
+  const LOBBY = [450, 1550, 560, 960];   // where the button can be
+  const CARD = {                         // around the button's centre
+    label: [-53, 55, -266, -248],        // the card's small "Battle Style" label
+    color: [-157, -129, -184, -148],     // the role icon: its colour is the role
+    style: [-161, 43, -236, -188]
   };
   let scratch = null;
   // Pixels of one box, at the game's own size up to 1080p (scaling a small game up
@@ -332,11 +350,11 @@
     x.drawImage(src, A.ox + x0 * A.s, A.oy + y0 * A.s, (x1 - x0) * A.s, (y1 - y0) * A.s, 0, 0, w, h);
     return x.getImageData(0, 0, w, h).data;
   }
-  function stats(d) {
+  function stats(d, th = 170) {
     const ch = [[], [], []]; let white = 0, n = 0;
     for (let i = 0; i < d.length; i += 4) {
       ch[0].push(d[i]); ch[1].push(d[i + 1]); ch[2].push(d[i + 2]); n++;
-      if (Math.min(d[i], d[i + 1], d[i + 2]) > 170) white++;
+      if (Math.min(d[i], d[i + 1], d[i + 2]) > th) white++;
     }
     return { med: ch.map(a => { a.sort((p, q) => p - q); return a[a.length >> 1] }), white: white / Math.max(1, n) };
   }
@@ -356,6 +374,44 @@
   }
   const sigDiff = (a, b) => !a || !b || a.length !== b.length ? 999 : a.reduce((t, v, i) => t + Math.abs(v - b[i]), 0) / a.length;
 
+  // Returns a function giving a CARD box on screen, or null when there's no card.
+  function findCard(src, A) {
+    // half size is plenty at 1080p and up; smaller games are read at their own size (shrinking
+    // them further blurs the button's text into its white)
+    const k = A.s < 0.75 ? A.s : 0.5, [x0, x1, y0, y1] = LOBBY, d = box(src, A, LOBBY, k);
+    const w = Math.max(1, Math.round((x1 - x0) * k)), h = Math.max(1, Math.round((y1 - y0) * k));
+    const white = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) white[i] = Math.min(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) > 200 ? 1 : 0;
+    const frac = (xa, xb, ya, yb) => {
+      xa = Math.max(0, xa); xb = Math.min(w, xb); ya = Math.max(0, ya); yb = Math.min(h, yb);
+      let n = 0, t = 0; for (let y = ya; y < yb; y++) for (let x = xa; x < xb; x++) { n += white[y * w + x]; t++ }
+      return t ? n / t : 0;
+    };
+    const r = v => Math.round(v * k), tried = [];
+    // The button's top edge: a white run about 240 wide, white below it apart from its dark
+    // text, and nothing white just above, below or beside it (unlike a results screen's rows).
+    for (let y = r(8); y < h - r(46); y++) {
+      for (let x = 0; x < w;) {
+        if (!white[y * w + x]) { x++; continue }
+        const s0 = x; while (x < w && white[y * w + x]) x++;
+        const len = (x - s0) / k; if (len < 215 || len > 275) continue;
+        const c = (s0 + x) >> 1, inside = frac(c - r(110), c + r(110), y, y + r(30));
+        if (inside < 0.5 || inside > 0.72 || frac(c - r(110), c + r(110), y - r(8), y - r(3)) >= 0.3 ||
+            frac(c - r(110), c + r(110), y + r(40), y + r(46)) >= 0.15 ||
+            frac(c - r(160), c - r(130), y, y + r(30)) >= 0.15 || frac(c + r(130), c + r(160), y, y + r(30)) >= 0.15) continue;
+        const cx = x0 + c / k, cy = y0 + y / k + 18.5;
+        if (tried.some(p => Math.abs(p[0] - cx) < 20 && Math.abs(p[1] - cy) < 40)) continue;
+        tried.push([cx, cy]);
+        // and the card's small "Battle Style" label above it (a gentler brightness cutoff, as
+        // it's tiny and soft on a 720p screen)
+        const at = b => [cx + b[0], cx + b[1], cy + b[2], cy + b[3]];
+        const l = stats(box(src, A, at(CARD.label)), 140).white;
+        if (l >= 0.02 && l <= 0.25) return at;
+      }
+    }
+    return null;
+  }
+
   // { kind: 'select' | 'lobby', role, sig } or null.
   function charScreen(src, w, h) {
     w = w || src.width; h = h || src.height;
@@ -369,10 +425,8 @@
         return { kind: 'select', role, okGrey, sig: [...sig(src, A, CHAR.name), ...sig(src, A, CHAR.style)] };
       }
     }
-    if (stats(box(src, A, CHAR.lobbyBtn)).white >= 0.4) {
-      const l2 = stats(box(src, A, CHAR.lobbyLabel)).white;
-      if (l2 >= 0.02 && l2 <= 0.25) return { kind: 'lobby', role: roleOf(stats(box(src, A, CHAR.lobbyColor)).med), sig: sig(src, A, CHAR.lobbyStyle) };
-    }
+    const at = findCard(src, A);
+    if (at) return { kind: 'lobby', role: roleOf(stats(box(src, A, at(CARD.color))).med), sig: sig(src, A, at(CARD.style)), style: at(CARD.style) };
     return null;
   }
 
@@ -421,9 +475,11 @@
     return 0;
   }
   // PNGs to read: select -> [style, name], lobby -> [style]
-  async function charPngs(src, kind) {
+  async function charPngs(src, kind, sc) {
     const A = area(src.width, src.height);
-    const parts = kind === 'select' ? [charStrip(src, A, CHAR.style), charStrip(src, A, CHAR.name, true, true)] : [charStrip(src, A, CHAR.lobbyStyle)];
+    const style = kind === 'lobby' ? sc?.style || findCard(src, A)?.(CARD.style) : null;
+    if (kind === 'lobby' && !style) return [null];
+    const parts = kind === 'select' ? [charStrip(src, A, CHAR.style), charStrip(src, A, CHAR.name, true, true)] : [charStrip(src, A, style)];
     return Promise.all(parts.map(c => toPng(stack([c]))));
   }
 

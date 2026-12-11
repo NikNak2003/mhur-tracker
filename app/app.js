@@ -413,6 +413,7 @@ async function readOne(file,confirm){
   }finally{bmp.close?.()}
 }
 const STAT={kos:'KOs',damage:'damage',recovered:'Teammates Recovered'};
+const FIXNOTE={damage:'damage number',kos:'K.O. number',recovered:'Teammates Recovered number',survived:'\u0000'};
 async function readShots(){
   if(!D||!D.shots.length)return;
   readCtl?.abort();const ctl=new AbortController();readCtl=ctl;const myD=D;
@@ -422,16 +423,37 @@ async function readShots(){
     // Auto-detect only saves on its own when it's sure of every number. A number is sure once
     // one read shows it next to points that match (damage x1.5 rounded down, K.O.s x1000,
     // seconds x3, recovered = points). Confetti can hide a row's points, so it keeps looking.
+    // Near: the points were just one digit off (the big points font can turn a 7 into a 1).
+    // Fixed: the number was worked out from the points. For Teammates Recovered that proves
+    // nothing (any number can be its own points: a misread "43" once beat a clear 430), so those
+    // looks count toward the most-read number but never make it sure.
     const OK={damage:'dmgOk',kos:'kosOk',recovered:'recOk',survived:'survOk'};
+    const NEAR={damage:'dmgNear',kos:'kosNear',recovered:'recNear',survived:'survNear'};
+    const FIX={damage:'dmgFixed',kos:'kosFixed',recovered:'recFixed',survived:'survFixed'};
     const cand={damage:new Map(),kos:new Map(),recovered:new Map(),survived:new Map()};
     const rowAt={};  // where each stat's row is on screen, from any read that lined up
+    const noteOne=(f,r)=>{const v=r[f];if(v==null)return;const c=cand[f].get(v)||{n:0,ok:false,near:0,zero:false};c.n++;
+      if(r.zeroed?.includes(f)){c.ok=true;c.zero=true}else if(r[OK[f]]){if(!(f==='recovered'&&r.recFixed))c.ok=true}else if(r[NEAR[f]])c.near++;
+      cand[f].set(v,c)};
     const note=r=>{
-      for(const f in OK){const v=r[f];if(v==null)continue;const c=cand[f].get(v)||{n:0,ok:false};c.n++;if(r[OK[f]]||r.zeroed?.includes(f))c.ok=true;cand[f].set(v,c)}
+      for(const f in OK)noteOne(f,r);
       if(r.rows){const b=r.battleLines===r.rows.battle.length,s=r.supportLines===r.rows.support.length;
         for(const [f,line,list,ok] of [['damage','dmgLine','battle',b],['kos','kosLine','battle',b],['survived','survLine','battle',b],['recovered','recLine','support',s]])
           if(ok&&r[line]!=null&&rowAt[f]==null)rowAt[f]=[list,r.rows[list][r[line]]]}
     };
-    const sureOf=f=>{const ok=[...cand[f]].filter(([,c])=>c.ok);return ok.length===1?ok[0][0]:null}; // two different "sure" numbers: not sure
+    // Sure: a look showed the number next to points that match exactly, and it was read the same
+    // at least twice (two different numbers like that: not sure). A 0 for a row that isn't there
+    // needs three looks, and no look that saw a number for it (confetti can hide a row). With no
+    // exact match, the number most looks read is sure when at least two of them had points one
+    // digit off.
+    const sureOf=f=>{const all=[...cand[f]],ok=all.filter(([,c])=>c.ok);
+      if(ok.length){if(ok.length>1)return null;const [v,c]=ok[0];return (c.zero?c.n>=3&&all.length===1:c.n>=2)?v:null}
+      const [top,...rest]=all.filter(([,c])=>!c.zero).sort((a,b)=>b[1].n-a[1].n);if(!top)return null;
+      const others=rest.reduce((t,[,c])=>t+c.n,0);
+      return top[1].near>=2&&top[1].n>=3&&top[1].n>=2*others?top[0]:null};
+    // Not sure: the number most looks read (a 0 only if no look saw the row).
+    const mostRead=f=>{const all=[...cand[f]].sort((a,b)=>b[1].n-a[1].n),seen=all.find(([,c])=>!c.zero);
+      return seen?{v:seen[0]}:all.length?{v:all[0][0],zero:true}:null};
     const allSure=()=>res.length>=2&&res.some(r=>r.mode)&&Object.keys(OK).every(f=>sureOf(f)!=null);
     for(const f of myD.shots){const r=await readOne(f,myD.detect);res.push(r);note(r);if(ctl.signal.aborted)throw {code:'cancelled'};if(myD.detect&&allSure())break}
     if(myD.detect&&!allSure()){
@@ -445,7 +467,7 @@ async function readShots(){
           if(res.length<2||!res.some(r=>r.mode)||need.some(f=>!rowAt[f])){const r=await readOne(bmp,true);res.push(r);note(r);continue}
           try{
             const texts=await API.ocr(await Promise.all(need.map(f=>MHURReader.rowPng(bmp,...rowAt[f]))));
-            need.forEach((f,i)=>{const t=texts[i]||'',r=MHURReader.parse(rowAt[f][0]==='battle'?{battle:t,support:'',title:''}:{battle:'',support:t,title:''});if(r[f]!=null)note({[f]:r[f],[OK[f]]:r[OK[f]]})});
+            need.forEach((f,i)=>{const t=texts[i]||'',r=MHURReader.parse(rowAt[f][0]==='battle'?{battle:t,support:'',title:''}:{battle:'',support:t,title:''});noteOne(f,r)});
           }finally{bmp.close?.()}
         }
       }finally{det.extra=false;detLine()}
@@ -458,7 +480,7 @@ async function readShots(){
     // When pictures disagree (confetti over a digit), go with the number most of them agree on.
     const pick=k=>{const n=new Map();for(const r of res){if(r[k]==null||r.zeroed?.includes(k))continue;const key=JSON.stringify(r[k]);n.set(key,(n.get(key)||0)+1+(k==='damage'&&r.dmgOk?.5:0))}
       if(n.size)return {v:JSON.parse([...n.entries()].sort((a,b)=>b[1]-a[1])[0][0])};for(const r of res)if(r[k]!=null)return {v:r[k],zero:true};return null};
-    const val=k=>{const v=myD.detect?sureOf(k):null;return v!=null?{v}:pick(k)};
+    const val=k=>{if(!myD.detect)return pick(k);const v=sureOf(k);return v!=null?{v}:mostRead(k)};
     const found=res.some(r=>r.found);let got=0;const bits=[];
     if(myD.detect&&found){
       // Same numbers as a match auto-detect just read, or one saved in the last 30 minutes:
@@ -476,9 +498,17 @@ async function readShots(){
       const mode=pick('mode')?.v;if(mode&&!myD.edit)D.mode=mode;
       const sv=val('survived')?.v;if(sv>0&&sv<3*3600){D.secs=sv;D.est=false;D.note='';D.filled.secs=true}
       bits.push('Filled in from your screenshot. Check the highlighted numbers, then save.');
-      for(const n of new Set(res.flatMap(r=>r.notes)))bits.push(n);
-      const check=[...new Set(res.flatMap(r=>r.check))].map(k=>({kos:'KOs',dmg:'damage',rec:'Teammates recovered'}[k]));
-      if(check.length)bits.push('Double-check '+check.join(' and ')+': the screenshot was hard to read there.');
+      let check;
+      if(myD.detect){
+        // Only mention numbers it actually went with, and name the ones it couldn't confirm.
+        const used={};for(const f in OK)used[f]=val(f)?.v;
+        for(const n of new Set(res.flatMap(r=>Object.keys(FIX).filter(f=>r[FIX[f]]&&r[f]===used[f]).map(f=>r.notes.find(n=>n.includes(FIXNOTE[f])))).filter(Boolean)))bits.push(n);
+        check=['kos','damage','recovered','survived'].filter(f=>used[f]!=null&&sureOf(f)==null).map(f=>({kos:'KOs',damage:'damage',recovered:'Teammates recovered',survived:'match time'}[f]));
+      }else{
+        for(const n of new Set(res.flatMap(r=>r.notes)))bits.push(n);
+        check=[...new Set(res.flatMap(r=>r.check))].map(k=>({kos:'KOs',dmg:'damage',rec:'Teammates recovered'}[k]));
+      }
+      if(check.length)bits.push('Double-check '+(check.length>1?check.slice(0,-1).join(', ')+' and '+check[check.length-1]:check[0])+': the screenshot was hard to read there.');
       if(zeroed.length)bits.push('No '+zeroed.map(k=>({kos:'K.O.',recovered:'Teammates Recovered'}[k])).join(' or ')+' row on your results, so '+(zeroed.length>1?'both are':"it's")+' set to 0.');
       if(missing.length)bits.push("Couldn't see "+missing.map(k=>STAT[k]).join(' or ')+'. The list may have scrolled, so type it in.');
     }else bits.push("Couldn't find the stats in that image. Use a full-screen screenshot of the results screen's Rating tab (Steam's F12 or Win+Print Screen), or type them in.");
@@ -1038,7 +1068,7 @@ async function detTick(){
    matches who you had when you opened the screen).
    Reading takes a moment, so it happens in the background: the once-a-second look at
    the game carries on meanwhile, and a quick trip through the lobby isn't missed. */
-const pk={ses:null,seen:0,lastKind:null};
+const pk={ses:null,seen:0,lastKind:null,selAt:0};
 const pickRoster=()=>[...ROSTER,...(S.custom||[])];
 async function pickTick(b){
   const sc=MHURReader.charScreen(b),now=Date.now();
@@ -1047,8 +1077,11 @@ async function pickTick(b){
   if(!sc)return;
   const prev=pk.lastKind;pk.lastKind=sc.kind;pk.seen=now;
   if(sc.kind==='select'){
-    // Every visit to the select screen starts fresh: it opens on who you have now.
-    if(!s||!s.open||prev==='lobby')s=pk.ses={open:true,first:null,firstAt:now,cand:null,sig:null,id:undefined,readAt:0,lobbyTries:0,reading:0,lobbyQueued:false};
+    // Every visit to the select screen starts fresh: it opens on who you have now. A visit is
+    // new after the lobby, or after the select screen has been gone a few seconds (in case the
+    // lobby went by unseen).
+    const back=now-pk.selAt>3500;pk.selAt=now;
+    if(!s||!s.open||prev==='lobby'||back)s=pk.ses={open:true,first:null,firstAt:now,cand:null,sig:null,id:undefined,readAt:0,lobbyTries:0,reading:0,lobbyQueued:false};
     // Same panel as last time: nothing new to read (a failed read is retried every 2 seconds).
     if(MHURReader.sigDiff(sc.sig,s.sig)<6&&(s.id!==null||now-s.readAt<2000))return;
     s.sig=sc.sig;s.id=undefined;s.readAt=now;
@@ -1058,7 +1091,7 @@ async function pickTick(b){
   // lobby: settle what the select screen was about, once its reads are in
   if(!s||!s.open||s.lobbyQueued||!(s.cand||s.reading))return;
   s.lobbyQueued=true;
-  pkQueue({kind:'lobby',ses:s,role:sc.role,pngs:await MHURReader.charPngs(b,'lobby')});
+  pkQueue({kind:'lobby',ses:s,role:sc.role,pngs:await MHURReader.charPngs(b,'lobby',sc)});
 }
 // One read at a time, in order. A panel you've already scrolled past is dropped
 // if its read hasn't started yet, so flicking through characters can't pile up work
@@ -1090,7 +1123,7 @@ async function pkSelect(j){
   s.cand=id;
 }
 async function pkLobby(j){
-  const s=j.ses;if(!s.open||!s.cand)return;
+  const s=j.ses;if(!s.open||!s.cand||!j.pngs[0])return;
   const t=(await API.ocr(j.pngs))[0];
   if(!s.open)return;
   const fits=id=>{const c=byId(id);if(!c)return false;if(j.role&&c.role&&j.role!==c.role)return false;return MHURReader.lobbyFits(t,c.alt)};

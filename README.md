@@ -17,6 +17,7 @@ Turn on <b>auto-detect</b> and it logs your matches by itself, or press <b>F12</
 
 ## Contents
 
+- [What's new in 1.4.1](#whats-new-in-141)
 - [What's new in 1.4.0](#whats-new-in-140)
 - [What's new in 1.3.1](#whats-new-in-131)
 - [What's new in 1.3.0](#whats-new-in-130)
@@ -32,6 +33,12 @@ Turn on <b>auto-detect</b> and it logs your matches by itself, or press <b>F12</
 - [How it was made](#how-it-was-made)
 - [Building it yourself](#building-it-yourself)
 - [Credits and license](#credits-and-license)
+
+## What's new in 1.4.1
+
+- **Character picking works with teammates:** in duos and team lobbies your player card moves to a different spot, so the tracker didn't recognize the lobby and kept your old character. It now finds your card by its **Change Character** button wherever it is: solo, duos, a full team, or while your team is still filling up. Reopening character select also re-checks who you have.
+- **Fewer matches to check:** the big points numbers on the results screen can trick the reader (a 7 read as a 1, a slashed 0 read as an 8). When a stat reads the same on several looks and its points are just one digit off, the tracker now trusts the stat and saves the match by itself.
+- **Fixed:** a wrong Teammates Recovered number (like 43 instead of 430) could get filled in, or even saved, when confetti and the points font confused the reader. When the tracker isn't sure, it now goes with the number most of its looks agreed on, and tells you exactly which number to double-check.
 
 ## What's new in 1.4.0
 
@@ -162,9 +169,9 @@ There's no chatbot or online service involved. Everything happens on your PC:
 1. **It looks at the game window once a second,** the same way Discord screen sharing does. It doesn't take screenshots: each picture stays in memory for a moment and is never saved.
 2. **It checks 8 color spots** that only the results screen's Rating tab has: the BATTLE and SUPPORT panels and headers, the Rating tab and the yellow background. That takes about a thousandth of a second. In testing, the whole tracker used well under 1% of the CPU.
 3. **When it finds the results screen,** it reads it the same way as a screenshot (above).
-4. **It only saves by itself when it's sure.** Every number has to match its points: damage × 1.5, KOs × 1000, seconds × 3, and Teammates Recovered equal to its points. After a win, confetti can hide some of those, so it keeps looking at just those rows once a second, for up to 15 seconds, until each one has been seen clearly. Anything it can't confirm goes to the to-check list instead.
+4. **It only saves by itself when it's sure.** Every number has to match its points: damage × 1.5, KOs × 1000, seconds × 3, and Teammates Recovered equal to its points. After a win, confetti can hide some of those, so it keeps looking at just those rows once a second, for up to 15 seconds, until each one has been seen clearly. The big points numbers sometimes read one digit off (a 7 as a 1), so a stat that reads the same on several looks with points just one digit off counts as sure too. Anything it can't confirm goes to the to-check list instead, filled in with the number most of its looks agreed on.
 5. **It reads each match once.** It doesn't look for new results until the results screen has been gone for a few seconds, and it skips results that match a match you already have.
-6. **It also watches for the character select screen.** When the panel with the role, battle style and name is showing, it reads it (only when it changes, so browsing costs a quick read per character). The panel's color gives the role, and the name and battle style have to match a character in the tracker's list. When you're back in the lobby, it reads your player card: if the card's battle style and color match the last character you looked at, you picked them; if they still match the one you had, you pressed Close.
+6. **It also watches for the character select screen.** When the panel with the role, battle style and name is showing, it reads it (only when it changes, so browsing costs a quick read per character). The panel's color gives the role, and the name and battle style have to match a character in the tracker's list. When you're back in the lobby, it finds your player card by its Change Character button (solo, duos and team lobbies each put it somewhere else) and reads it: if the card's battle style and color match the last character you looked at, you picked them; if they still match the one you had, you pressed Close. Character select always opens on the character you have, so each time you open it, the tracker re-checks.
 
 ## What it tracks
 
