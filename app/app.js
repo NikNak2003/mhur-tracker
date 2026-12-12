@@ -415,7 +415,7 @@ async function readOne(file,confirm){
 const STAT={kos:'KOs',damage:'damage',recovered:'Teammates Recovered'};
 const FIXNOTE={damage:'damage number',kos:'K.O. number',recovered:'Teammates Recovered number',survived:'\u0000'};
 async function readShots(){
-  if(!D||!D.shots.length)return;
+  if(!D||(!D.shots.length&&!D.live))return;
   readCtl?.abort();const ctl=new AbortController();readCtl=ctl;const myD=D;
   const st=$('#fRead');st.className='';st.innerHTML='Reading your screenshot… <button class="link" type="button" data-a="stopread">Stop</button>';
   try{
@@ -446,7 +446,9 @@ async function readShots(){
     // needs three looks, and no look that saw a number for it (confetti can hide a row). With no
     // exact match, the number most looks read is sure when at least two of them had points one
     // digit off.
-    const sureOf=f=>{const all=[...cand[f]],ok=all.filter(([,c])=>c.ok);
+    // A look that saw the row (with matching points) outweighs looks that didn't see it at all:
+    // while the rows scroll in, or under the rank stamp, a row can be missed for a moment.
+    const sureOf=f=>{const all=[...cand[f]],oks=all.filter(([,c])=>c.ok),seen=oks.filter(([,c])=>!c.zero),ok=seen.length?seen:oks;
       if(ok.length){if(ok.length>1)return null;const [v,c]=ok[0];return (c.zero?c.n>=3&&all.length===1:c.n>=2)?v:null}
       const [top,...rest]=all.filter(([,c])=>!c.zero).sort((a,b)=>b[1].n-a[1].n);if(!top)return null;
       const others=rest.reduce((t,[,c])=>t+c.n,0);
@@ -455,24 +457,52 @@ async function readShots(){
     const mostRead=f=>{const all=[...cand[f]].sort((a,b)=>b[1].n-a[1].n),seen=all.find(([,c])=>!c.zero);
       return seen?{v:seen[0]}:all.length?{v:all[0][0],zero:true}:null};
     const allSure=()=>res.length>=2&&res.some(r=>r.mode)&&Object.keys(OK).every(f=>sureOf(f)!=null);
-    for(const f of myD.shots){const r=await readOne(f,myD.detect);res.push(r);note(r);if(ctl.signal.aborted)throw {code:'cancelled'};if(myD.detect&&allSure())break}
-    if(myD.detect&&!allSure()){
-      // Confetti keeps falling on a win. Keep looking once a second (up to 15 seconds, while the
-      // results screen is up). Each look reads only the rows still not sure, so it's quick.
-      const t0=Date.now();det.extra=true;detLine();
+    const live=myD.live;myD.live=null;
+    if(live){
+      // Straight from the game window (auto-detect): read each picture while the next one is
+      // being taken, and look twice a second until every number is sure (up to 15 seconds).
+      // The first two looks read the whole screen; after that only the rows still not sure.
+      const t0=Date.now();let bmp=live,next=det.nextFrame(LOOK),kept=1;
       try{
-        while(Date.now()-t0<15000&&D===myD&&!ctl.signal.aborted&&!allSure()){
-          const bmp=await det.nextFrame();if(!bmp)break;
+        while(bmp){
+          if(ctl.signal.aborted||D!==myD){bmp.close?.();break}
           const need=Object.keys(OK).filter(f=>sureOf(f)==null);
-          if(res.length<2||!res.some(r=>r.mode)||need.some(f=>!rowAt[f])){const r=await readOne(bmp,true);res.push(r);note(r);continue}
-          try{
-            const texts=await API.ocr(await Promise.all(need.map(f=>MHURReader.rowPng(bmp,...rowAt[f]))));
-            need.forEach((f,i)=>{const t=texts[i]||'',r=MHURReader.parse(rowAt[f][0]==='battle'?{battle:t,support:'',title:''}:{battle:'',support:t,title:''});noteOne(f,r)});
-          }finally{bmp.close?.()}
+          if(res.length<2||!res.some(r=>r.mode)||need.some(f=>!rowAt[f])){
+            if(kept<2){keepShot(bmp,myD);kept++}
+            const r=await readOne(bmp,true);res.push(r);note(r);
+          }else{
+            if(!det.extra){det.extra=true;detLine()}
+            try{
+              const texts=await API.ocr(await Promise.all(need.map(f=>MHURReader.rowPng(bmp,...rowAt[f]))));
+              need.forEach((f,i)=>{const t=texts[i]||'',r=MHURReader.parse(rowAt[f][0]==='battle'?{battle:t,support:'',title:''}:{battle:'',support:t,title:''});noteOne(f,r)});
+            }finally{bmp.close?.()}
+          }
+          if(allSure()||Date.now()-t0>=15000||D!==myD||ctl.signal.aborted)break;
+          bmp=await next;next=bmp?det.nextFrame(LOOK):null;
         }
-      }finally{det.extra=false;detLine()}
+      }finally{next?.then(b=>b?.close?.(),()=>{});fastOff();det.extra=false;detLine()}
       if(ctl.signal.aborted)throw {code:'cancelled'};
       if(D!==myD)return;
+    }else{
+      for(const f of myD.shots){const r=await readOne(f,myD.detect);res.push(r);note(r);if(ctl.signal.aborted)throw {code:'cancelled'};if(myD.detect&&allSure())break}
+      if(myD.detect&&!allSure()){
+        // Confetti keeps falling on a win. Keep looking twice a second (up to 15 seconds, while the
+        // results screen is up). Each look reads only the rows still not sure, so it's quick.
+        const t0=Date.now();det.extra=true;detLine();
+        try{
+          while(Date.now()-t0<15000&&D===myD&&!ctl.signal.aborted&&!allSure()){
+            const bmp=await det.nextFrame();if(!bmp)break;
+            const need=Object.keys(OK).filter(f=>sureOf(f)==null);
+            if(res.length<2||!res.some(r=>r.mode)||need.some(f=>!rowAt[f])){const r=await readOne(bmp,true);res.push(r);note(r);continue}
+            try{
+              const texts=await API.ocr(await Promise.all(need.map(f=>MHURReader.rowPng(bmp,...rowAt[f]))));
+              need.forEach((f,i)=>{const t=texts[i]||'',r=MHURReader.parse(rowAt[f][0]==='battle'?{battle:t,support:'',title:''}:{battle:'',support:t,title:''});noteOne(f,r)});
+            }finally{bmp.close?.()}
+          }
+        }finally{det.extra=false;detLine()}
+        if(ctl.signal.aborted)throw {code:'cancelled'};
+        if(D!==myD)return;
+      }
     }
     if(D!==myD)return;
     syncForm();
@@ -981,12 +1011,12 @@ async function autoAct(a){
 // look at it once a second for the results screen's colours (read.js
 // isResults, about a millisecond) and only run the number reader once per
 // match. Frames stay in memory and are never saved.
-const det={phase:'off',src:null,stream:null,cap:null,video:null,timer:null,findT:null,cpuT:null,busy:false,hits:0,miss:0,blank:0,cpu:null,msg:'',list:null,pending:null,lastSig:'',lastSigAt:0};
+const det={phase:'off',src:null,stream:null,cap:null,video:null,fast:null,viaDisplay:false,timer:null,findT:null,cpuT:null,busy:false,hits:0,miss:0,blank:0,cpu:null,msg:'',list:null,pending:null,lastSig:'',lastSigAt:0};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function detHtml(){
   let h='<div class="detBox"><span class="fl" style="margin:0">Auto-detect results <span class="beta">Beta</span></span>';
   if(!auto.detect){
-    h+=`<p class="sm mute">No key to press: the tracker watches the game window and reads the Rating tab by itself when the results screen shows up. It looks at the game window once a second while the tracker is open, keeps pictures in memory only, and never saves or uploads them.</p>
+    h+=`<p class="sm mute">No key to press: the tracker watches the game window and reads the Rating tab by itself when the results screen shows up. It looks at the game window once a second while the tracker is open (a few times a second for the moment it's reading the results screen), keeps pictures in memory only, and never saves or uploads them.</p>
       <div class="row"><button class="btn" type="button" data-a="detOn">Try auto-detect</button></div>`;
   }else{
     h+='<p class="sm" id="detLine"></p><p class="sm mute" id="detCpu"></p>';
@@ -1010,7 +1040,7 @@ function detLine(){
   const c=$('#detCpu');if(c)c.textContent=det.cpu==null?'':`Tracker CPU use: ${det.cpu<0.1?'under 0.1':det.cpu.toFixed(1)}% of your PC right now (all of the tracker, updated every 2 seconds).`;
 }
 function detStopStream(){
-  clearInterval(det.timer);det.timer=null;
+  clearInterval(det.timer);det.timer=null;fastOff();
   try{det.stream?.getTracks().forEach(t=>t.stop())}catch(e){}
   if(det.video){det.video.srcObject=null;det.video=null}
   det.stream=null;det.cap=null;det.src=null;det.hits=0;det.blank=0;
@@ -1030,8 +1060,9 @@ async function detFind(){
   try{
     await API.cap.use(s.id);
     // Electron's direct way in (no click needed, so it can restart when the game reopens); the newer way as a fallback.
+    det.viaDisplay=false;
     try{det.stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{mandatory:{chromeMediaSource:'desktop',chromeMediaSourceId:s.id,maxFrameRate:1}}})}
-    catch(e){det.stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:1,max:1}},audio:false})}
+    catch(e){det.stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:1,max:1}},audio:false});det.viaDisplay=true}
   }catch(e){det.stream=null;det.phase='finding';det.msg="Couldn't start watching that window.";detLine();det.findT=setTimeout(detFind,5000);return}
   const track=det.stream.getVideoTracks()[0];
   track.onended=()=>{detStopStream();if(auto.detect){det.phase='finding';detLine();det.findT=setTimeout(detFind,3000)}};
@@ -1054,7 +1085,7 @@ async function detTick(){
     if(!r.hit&&auto.pickChar!==false)await pickTick(b).catch(e=>console.warn('[pick]',e));
     b.close?.();
     det.blank=r.blank?det.blank+1:0;
-    if(det.phase==='watching'){if(r.hit){if(++det.hits>=2)await detRead()}else det.hits=0}
+    if(det.phase==='watching'){if(r.hit){if(++det.hits>=1)await detRead()}else det.hits=0}
     // Only look for a new results screen after this one has been gone for 4 seconds in a row,
     // so staying on it (or a quick look at Missions) never counts as a new match.
     else if(det.phase==='cooldown'){if(r.hit)det.miss=0;else if(++det.miss>=4){det.phase='watching';det.hits=0}}
@@ -1139,31 +1170,84 @@ function autoPick(id){
   toast('Playing '+label(byId(id))+' (picked from the game)');
 }
 
-// One more frame of the results screen for readShots' extra looks; null once it's gone.
-det.nextFrame=async()=>{if(!det.stream)return null;await sleep(1000);const b=await grab();if(!b)return null;if(!MHURReader.isResults(b).hit){b.close?.();return null}return b};
+/* Reading a results screen. Watching for it stays at one picture a second. Once it's found,
+   a second, quicker capture of the same window (4 pictures a second) starts, so the tracker
+   can look twice a second until it's sure, and stops as soon as the match is read. */
+const LOOK=500;    // at most two looks a second while reading
+const SETTLE=1000; // the rows scroll into place for about a second after the panels show up
+const GONE=2500;   // a rank stamp or heavy confetti can hide the results screen for a moment
+async function fastOn(){
+  if(det.fast||!det.src||det.viaDisplay)return;
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({audio:false,video:{mandatory:{chromeMediaSource:'desktop',chromeMediaSourceId:det.src.id,maxFrameRate:4}}});
+    let cap=null;if('ImageCapture' in window)try{cap=new ImageCapture(s.getVideoTracks()[0])}catch(e){}
+    if(!cap||!det.stream){s.getTracks().forEach(t=>t.stop());return}
+    det.fast={stream:s,cap};
+  }catch(e){det.fast=null}
+}
+function fastOff(){const f=det.fast;det.fast=null;if(f)try{f.stream.getTracks().forEach(t=>t.stop())}catch(e){}}
+// The next picture for reading: from the quick capture while it runs, else the normal one.
+async function grabLook(){
+  const f=det.fast;
+  if(f){
+    const p=f.cap.grabFrame();
+    try{return await Promise.race([p,sleep(1500).then(()=>{throw new Error('slow')})])}
+    catch(e){p.then(b=>b.close?.(),()=>{});if(det.fast===f)fastOff()}
+  }
+  return grab();
+}
+// One more picture of the results screen, at least `gap` ms after the last one. Moments when it
+// doesn't look like the results screen (the rank stamp flashing over it, heavy confetti) are
+// waited out; null once it's been gone for GONE.
+det.lookAt=0;
+det.nextFrame=async(gap=LOOK)=>{
+  let since=0;
+  for(;;){
+    if(!det.stream)return null;
+    const w=det.lookAt+gap-Date.now();if(w>0)await sleep(w);
+    const b=await grabLook();det.lookAt=Date.now();if(!b)return null;
+    if(MHURReader.isResults(b).hit)return b;
+    b.close?.();gap=LOOK;
+    if(!since)since=Date.now();else if(Date.now()-since>=GONE)return null;
+  }
+};
+// Keep a picture as a screenshot in the match form (for "Read again"), without holding up the reading.
+function keepShot(b,myD){
+  const c=document.createElement('canvas');c.width=b.width;c.height=b.height;c.getContext('2d').drawImage(b,0,0);
+  c.toBlob(blob=>{if(!blob||D!==myD||D.shots.length>=MAXSHOTS)return;D.shots.push(new File([blob],`results-${D.shots.length+1}.png`,{type:'image/png'}));renderShots()},'image/png');
+}
+async function toFile(b,i){
+  const c=document.createElement('canvas');c.width=b.width;c.height=b.height;c.getContext('2d').drawImage(b,0,0);
+  const blob=await new Promise(r=>c.toBlob(r,'image/png'));return blob?new File([blob],`results-${i}.png`,{type:'image/png'}):null;
+}
 async function detRead(){
   det.phase='reading';detLine();
   if(Date.now()-lastF12<90000){det.phase='cooldown';det.miss=0;return} // an F12 screenshot already sent this match
-  await sleep(600); // let the panels and confetti settle
-  const files=[];
-  for(let i=0;i<2&&det.stream;i++){
-    const b=await grab();
-    if(b){
-      if(MHURReader.isResults(b).hit){
-        const c=document.createElement('canvas');c.width=b.width;c.height=b.height;c.getContext('2d').drawImage(b,0,0);
-        const blob=await new Promise(r=>c.toBlob(r,'image/png'));
-        if(blob)files.push(new File([blob],`results-${i+1}.png`,{type:'image/png'}));
-      }
-      b.close?.();
-    }
-    if(i<1)await sleep(1000);
+  // Start with the first picture where the rows have stopped moving: every check spot matches,
+  // or a second has passed (confetti can keep a spot covered). Brief misses are waited out.
+  const t0=Date.now();
+  await fastOn();
+  let b=null,since=0;
+  for(;;){
+    const x=await grabLook();det.lookAt=Date.now();if(!x)break;
+    const r=MHURReader.isResults(x);
+    if(r.hit&&(r.full||Date.now()-t0>=SETTLE)){b=x;break}
+    x.close?.();
+    if(r.hit)since=0;else if(!since)since=Date.now();else if(Date.now()-since>=GONE)break;
+    await sleep(200);
   }
+  if(!b){fastOff();det.phase='watching';det.hits=0;return}
   det.phase='cooldown';det.miss=0;
-  if(!files.length){det.phase='watching';det.hits=0;return}
   lastDet=Date.now();
-  // A match form is open (maybe one you're checking): hold these results until it's closed.
-  if(!$('#logOv').hidden){det.pending=files;notify('New results found. Save or close the last match in the tracker and this one will be read next.');return}
-  addShots(files,{auto:true,detect:true});
+  // A match form is open (maybe one you're checking): keep two pictures and read them once it's closed.
+  if(!$('#logOv').hidden){
+    const files=[await toFile(b,1)];b.close?.();
+    const b2=await det.nextFrame(LOOK);if(b2){files.push(await toFile(b2,2));b2.close?.()}
+    fastOff();
+    det.pending=files.filter(Boolean);notify('New results found. Save or close the last match in the tracker and this one will be read next.');return;
+  }
+  openLog();D.auto=true;D.detect=true;D.openedByDetect=true;D.live=b;
+  keepShot(b,D);renderShots();readShots();
 }
 document.addEventListener('change',e=>{if(e.target&&e.target.id==='detSave'){auto.autoSave=e.target.checked;saveAuto();renderMatch()}
   if(e.target&&e.target.id==='detChar'){auto.pickChar=e.target.checked;if(pk.ses)pk.ses.open=false;saveAuto();renderMatch()}});

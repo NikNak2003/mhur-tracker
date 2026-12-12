@@ -123,6 +123,19 @@
     if (a == null || b == null) return false;
     return lev(String(a), String(b)) === 1;
   }
+  // The last word on a row that has a digit in it, as read ("157le": the points 15712 with
+  // the 1 and 2 read as letters).
+  const lastTok = s => { const m = (s || '').match(/[0-9A-Za-z|]*\d[0-9A-Za-z|]*/g); return m ? m[m.length - 1] : null };
+  // true when the points were read with one or two letters where digits should be, and every
+  // digit that was read is right and in the right place ("157le" for 15712). Counts like one digit off.
+  function smudged(want, raw) {
+    if (want == null || !raw) return false;
+    const w = String(want); if (raw.length !== w.length) return false;
+    let unk = 0;
+    for (let i = 0; i < w.length; i++) { const c = raw[i]; if (/\d/.test(c)) { if (c !== w[i]) return false } else unk++ }
+    return unk >= 1 && unk <= 2 && w.length - unk >= 3;
+  }
+  const close = (want, P, raw) => oneOff(want, P) || smudged(want, raw);
 
   const okDmg = (d, P) => d != null && P != null && Math.floor(d * 1.5) === P;
   // "11,611 Damage 17416": label number before "Dam", points after it
@@ -130,8 +143,8 @@
     const l = line.replace(/[‘’'`"“”]/g, '');
     const m = l.match(/(\d(?:[\d,.]*\d)?)\s*D\s*a\s*m/i);
     if (!m) return null;
-    const after = nums(l.slice(m.index + m[0].length));
-    return { L: num(m[1]), P: after.length ? after[after.length - 1] : null };
+    const rest = l.slice(m.index + m[0].length), after = nums(rest);
+    return { L: num(m[1]), P: after.length ? after[after.length - 1] : null, R: lastTok(rest) };
   }
   // Decide the damage from one or more reads of the row.
   // ok: the label and points agree. fixed: a hidden digit was recovered from the points.
@@ -151,7 +164,7 @@
   function settle(r, pairs) {
     const d = settleDamage(pairs);
     r.damage = d.v; r.dmgOk = !!d.ok; r.dmgFixed = !!d.fixed;
-    r.dmgNear = !d.ok && d.v != null && pairs.some(p => p && p.L === d.v && oneOff(Math.floor(d.v * 1.5), p.P));
+    r.dmgNear = !d.ok && d.v != null && pairs.some(p => p && p.L === d.v && close(Math.floor(d.v * 1.5), p.P, p.R));
     r.notes = r.notes.filter(n => n !== CONFETTI); r.check = r.check.filter(k => k !== 'dmg');
     if (d.fixed) r.notes.push(CONFETTI);
     if (d.v != null && !d.ok && pairs.some(p => p.P != null)) r.check.push('dmg');
@@ -167,7 +180,7 @@
     for (const t of texts) {
       const n = nums((t || '').replace(/[‘’'`"“”]/g, '')), last = n.length ? n[n.length - 1] : null;
       if (last === want) { r[OKKEY[field]] = true; return true }
-      if (oneOff(want, last)) r[NEARKEY[field]] = true;
+      if (close(want, last, lastTok((t || '').replace(/[‘’'`"“”]/g, '')))) r[NEARKEY[field]] = true;
     }
     return false;
   }
@@ -206,7 +219,7 @@
           if (k > L && inside(L, k)) { v = k; r.kosFixed = true; r.notes.push('Confetti covered part of the K.O. number, so it was worked out from the points.') }
           else r.check.push('kos');
         }
-        r.kos = v; r.kosOk = P != null && P % 1000 === 0 && P / 1000 === v; r.kosNear = !r.kosOk && oneOff(v * 1000, P) && String(P).startsWith(String(v)); r.kosLine = bi; r.found++; continue;
+        r.kos = v; r.kosOk = P != null && P % 1000 === 0 && P / 1000 === v; r.kosNear = !r.kosOk && ((oneOff(v * 1000, P) && String(P).startsWith(String(v))) || smudged(v * 1000, lastTok(l.slice(m.index + m[0].length)))); r.kosLine = bi; r.found++; continue;
       }
       // "Survived for 18 m 33 s 3339": points are always the seconds x 3
       if (/surv\w*\s*f?or/i.test(l) && r.survived == null) {
@@ -215,7 +228,7 @@
         let v = m && Number(m[2]) < 60 ? Number(m[1]) * 60 + Number(m[2]) : null;
         // (points just one digit off the time read: the points font, not confetti, so keep the time)
         if (v == null || (P != null && P !== v && P > v && !oneOff(v * 3, pts) && inside(Math.floor(v / 60), Math.floor(P / 60)))) { r.survFixed = v !== P; v = P }
-        r.survived = v; r.survOk = P != null && v === P; r.survNear = !r.survOk && v != null && oneOff(v * 3, pts); r.survLine = bi; r.found++; continue;
+        r.survived = v; r.survOk = P != null && v === P; r.survNear = !r.survOk && v != null && close(v * 3, pts, lastTok(l)); r.survLine = bi; r.found++; continue;
       }
     }
 
@@ -231,7 +244,7 @@
       let L = ns[0], P = ns.length > 1 ? ns[ns.length - 1] : null;
       let v = L;
       if (P != null && P > L && inside(L, P)) { v = P; r.recFixed = true; r.notes.push('Confetti covered part of the Teammates Recovered number, so it was taken from the points.') }
-      r.recovered = v; r.recOk = P != null && v === P; r.recNear = !r.recOk && oneOff(v, P); r.recLine = si; r.found++; break;
+      r.recovered = v; r.recOk = P != null && v === P; r.recNear = !r.recOk && close(v, P, ns.length > 1 ? lastTok(l.slice(m.index + m[0].length)) : null); r.recLine = si; r.found++; break;
     }
 
     r.battleLines = B.length; r.supportLines = S.length;
@@ -314,7 +327,8 @@
       bright += med[0] + med[1] + med[2];
     }
     // blank: every spot is near black, as when Windows can't see a full-screen game
-    return { hit: score >= 6, score, blank: bright / (SPOTS.length * 3) < 8 };
+    // full: every spot matches, so the panels have finished sliding and scrolling into place
+    return { hit: score >= 6, full: score === SPOTS.length, score, blank: bright / (SPOTS.length * 3) < 8 };
   }
 
   /* ---------- character select screen and lobby card ----------
@@ -380,8 +394,14 @@
     // them further blurs the button's text into its white)
     const k = A.s < 0.75 ? A.s : 0.5, [x0, x1, y0, y1] = LOBBY, d = box(src, A, LOBBY, k);
     const w = Math.max(1, Math.round((x1 - x0) * k)), h = Math.max(1, Math.round((y1 - y0) * k));
+    // The button is white, or plain grey while your team is readied up and searching for a lobby.
+    // Look for the white one first, then the grey one.
     const white = new Uint8Array(w * h);
-    for (let i = 0; i < w * h; i++) white[i] = Math.min(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) > 200 ? 1 : 0;
+    for (const grey of [false, true]) {
+    for (let i = 0; i < w * h; i++) {
+      const R = d[i * 4], G = d[i * 4 + 1], B = d[i * 4 + 2];
+      white[i] = grey ? (Math.max(R, G, B) - Math.min(R, G, B) < 14 && R >= 105 && R <= 150 ? 1 : 0) : (Math.min(R, G, B) > 200 ? 1 : 0);
+    }
     const frac = (xa, xb, ya, yb) => {
       xa = Math.max(0, xa); xb = Math.min(w, xb); ya = Math.max(0, ya); yb = Math.min(h, yb);
       let n = 0, t = 0; for (let y = ya; y < yb; y++) for (let x = xa; x < xb; x++) { n += white[y * w + x]; t++ }
@@ -408,6 +428,7 @@
         const l = stats(box(src, A, at(CARD.label)), 140).white;
         if (l >= 0.02 && l <= 0.25) return at;
       }
+    }
     }
     return null;
   }
