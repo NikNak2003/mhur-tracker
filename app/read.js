@@ -546,8 +546,111 @@
     return within(t.slice(0, want.length), want) <= 0.3 || within(want, t) <= 0.3;
   }
 
+  /* ---------- the "Equipped" box (builds, 1.5.0) ----------
+     The lobby's character select screen shows the two special tunings the character you're looking
+     at has equipped. Each card has the name in white (long names scroll sideways, so a look may
+     only catch a piece of it), "Lv. N", and an icon that swaps every second or so between the
+     character the tuning comes from and the tuning's own icon (it shrinks and grows as it swaps).
+     An empty slot says "Special Tuning Skill / Unlock by setting the 5 Left Slots." */
+  const EQ = {
+    pill: [1418, 1470, 656, 692],      // the dark "Equipped" label, left of its text
+    pillText: [1480, 1600, 662, 688],  // "Equipped" in white
+    name: [[1170, 1452, 707, 745], [1555, 1838, 707, 745]],
+    icon: [[1492, 738], [1876, 738]]   // centre of each card's icon; the icon is about 60 across
+  };
+  function equipped(src, w, h) {
+    w = w || src.width; h = h || src.height;
+    if (!w || !h) return false;
+    const A = area(w, h), bg = stats(box(src, A, EQ.pill)).med, txt = stats(box(src, A, EQ.pillText), 190).white;
+    return Math.max(...bg) < 95 && txt >= 0.08 && txt <= 0.5;
+  }
+  // The two names as black-on-white strips to read.
+  async function eqPngs(src) {
+    const A = area(src.width, src.height);
+    return Promise.all(EQ.name.map(b => toPng(stack([charStrip(src, A, b, true)]))));
+  }
+  // Icons are compared as tiny pictures (IN x IN), evened out for brightness and contrast per colour
+  // (the game dims an icon while it swaps), inside a circle so the octagon's corners don't count.
+  // The shrinking is done here rather than by the browser, so the game's icons and the reference
+  // icons are shrunk exactly the same way, and the screen is only read once per card.
+  const IN = 24, IR = 36, IDX = [];
+  for (let y = 0; y < IN; y++) for (let x = 0; x < IN; x++) if ((x - (IN - 1) / 2) ** 2 + (y - (IN - 1) / 2) ** 2 <= (IN * 0.44) ** 2) IDX.push(y * IN + x);
+  let icv = null;
+  function pixels(img, sx, sy, sw, sh, w, h) {
+    if (!icv) icv = document.createElement('canvas');
+    if (icv.width !== w || icv.height !== h) { icv.width = w; icv.height = h }
+    const x = icv.getContext('2d', { willReadFrequently: true });
+    x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+    x.fillStyle = '#000'; x.fillRect(0, 0, w, h);
+    x.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
+    return { d: x.getImageData(0, 0, w, h).data, w, h };
+  }
+  // The square at (x0, y0), s across, of pixels p, as a tiny evened-out picture.
+  function vecOf(p, x0, y0, s) {
+    const n = IDX.length, v = new Float32Array(n * 3), k = s / IN, d = p.d, W = p.w, R = W * 4;
+    for (let j = 0; j < n; j++) {
+      const ox = IDX[j] % IN, oy = (IDX[j] - ox) / IN;
+      let r = 0, g = 0, b = 0;
+      for (let a = 0; a < 2; a++) for (let c = 0; c < 2; c++) {   // 4 samples per tiny pixel, each between 4 real ones
+        let x = x0 + (ox + (a + .5) / 2) * k - .5, y = y0 + (oy + (c + .5) / 2) * k - .5;
+        x = Math.min(W - 1.001, Math.max(0, x)); y = Math.min(p.h - 1.001, Math.max(0, y));
+        const xi = x | 0, yi = y | 0, fx = x - xi, fy = y - yi, i = (yi * W + xi) * 4;
+        const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+        r += d[i] * w00 + d[i + 4] * w10 + d[i + R] * w01 + d[i + R + 4] * w11;
+        g += d[i + 1] * w00 + d[i + 5] * w10 + d[i + R + 1] * w01 + d[i + R + 5] * w11;
+        b += d[i + 2] * w00 + d[i + 6] * w10 + d[i + R + 2] * w01 + d[i + R + 6] * w11;
+      }
+      v[j * 3] = r / 4; v[j * 3 + 1] = g / 4; v[j * 3 + 2] = b / 4;
+    }
+    for (let c = 0; c < 3; c++) {
+      let s1 = 0, s2 = 0; for (let j = 0; j < n; j++) { const q = v[j * 3 + c]; s1 += q; s2 += q * q }
+      const m = s1 / n, sd = Math.sqrt(Math.max(0, s2 / n - m * m)) + 8;
+      for (let j = 0; j < n; j++) v[j * 3 + c] = (v[j * 3 + c] - m) / sd;
+    }
+    return v;
+  }
+  function vecDist(a, b) { let t = 0; for (let i = 0; i < a.length; i++) t += Math.abs(a[i] - b[i]); return t / a.length }
+  // The reference for one tuning icon (a 64 x 64 picture from specials.js): its octagon, the part
+  // that matches the 60 x 60 square matchIcon cuts from the screen.
+  const iconRef = img => vecOf(pixels(img, 0, 0, img.width, img.height, 64, 64), 4, 4, 56);
+  // Closest icon to card `slot`'s: { id, d, d2 } (d2: the next closest), or null when it's showing
+  // a character's face (nowhere near any icon). refs: [{ id, vec }]. It tries sizes and positions
+  // around the icon's spot: being a pixel off makes a difference, and the icon shrinks as it swaps.
+  function matchIcon(src, slot, refs) {
+    if (!refs || !refs.length) return null;
+    const A = area(src.width, src.height), [cx, cy] = EQ.icon[slot];
+    const p = pixels(src, A.ox + (cx - IR) * A.s, A.oy + (cy - IR) * A.s, 2 * IR * A.s, 2 * IR * A.s, 2 * IR, 2 * IR);
+    // One look where it sits when it isn't swapping: a face is far from every icon, and the right
+    // icon is among the closest few, so only those get the closer search.
+    const quick = vecOf(p, IR - 30, IR - 30, 60), near = refs.map(r => [r, vecDist(quick, r.vec)]).sort((a, b) => a[1] - b[1]);
+    if (near[0][1] > 0.45) return null;
+    const few = near.slice(0, 10).map(x => x[0]), best = new Map();
+    for (let h = 23; h <= 31; h++) for (let dx = -2; dx <= 2; dx++) for (let dy = -3; dy <= 1; dy++) {
+      const v = vecOf(p, IR + dx - h, IR + dy - h, 2 * h);
+      for (const r of few) { const d = vecDist(v, r.vec); if (!(best.get(r.id) <= d)) best.set(r.id, d) }
+    }
+    const s = [...best].sort((a, b) => a[1] - b[1]);
+    return { id: s[0][0], d: s[0][1], d2: s[1] ? s[1][1] : 9 };
+  }
+  // Which special tuning a card's text is. Long names scroll, so the text may be a piece of the
+  // name ("lenishment"); a piece that fits two names (High-Speed GP and HP Replenishment) is no
+  // answer. names: [{ id, name }]. Returns { id }, { none: true } for an empty slot, or null.
+  function matchSpecial(names, text) {
+    const t = squash(text);
+    if (/specialtuning|unlockby|bysetting/.test(t)) return { none: true };
+    if (t.length < 4) return null;
+    let best = null, tie = false;
+    for (const s of names) {
+      const k = squash(s.name); if (k.length < 3) continue;
+      const d = t.length >= k.length - 1 ? Math.round(within(k, t) * k.length) : Math.round(within(t, k) * t.length);
+      if (d > Math.max(1, Math.round(Math.min(k.length, t.length) * 0.2))) continue;
+      if (!best || d < best.d) { best = { id: s.id, d }; tie = false } else if (d === best.d) tie = true;
+    }
+    return best && !tie ? { id: best.id } : null;
+  }
+
   const api = { fillZeros, prep, parse, modeOf, rowLooks, rowPng, recheckDamage, confirmRow, damageLine, area, REF, isResults,
-    charScreen, charPngs, matchChar, lobbyFits, roleOf, sigDiff, CHAR };
+    charScreen, charPngs, matchChar, lobbyFits, roleOf, sigDiff, CHAR, EQ, equipped, eqPngs, iconRef, matchIcon, matchSpecial };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MHURReader = api;
 })(typeof window !== 'undefined' ? window : globalThis);

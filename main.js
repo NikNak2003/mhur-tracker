@@ -52,7 +52,7 @@ function buildMenu() {
 }
 
 /* ---------------- saved data ---------------- */
-const KEYS = ['matches', 'state', 'portraits'];
+const KEYS = ['matches', 'state', 'portraits', 'builds'];   // builds: since 1.5.0
 const fileOf = k => path.join(dataDir(), k + '.json');
 function readJson(f) { try { return JSON.parse(fs.readFileSync(f, 'utf8')) } catch (e) { return undefined } }
 const chains = {};

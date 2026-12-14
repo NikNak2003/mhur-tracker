@@ -59,8 +59,8 @@ const ALIAS={'Izuku Midoriya':'deku','Izuku Midoriya (OFA)':'deku ofa one for al
 const GAME_NAME={'afo-young':'All For One <Youth age>','deku-ofa':'Izuku Midoriya OFA','deku-ofa-rising':'Izuku Midoriya OFA'};
 const ROSTER=RAW.map(([id,name,alt,role,side,soon])=>({id,name,alt,role,side,soon:soon||'',game:GAME_NAME[id]||''}));
 
-let S={matches:[],last:null,mode:'Unranked',custom:[],portraits:{}};
-const ui={filter:'All',sort:'time',sel:null,hist:'all',histN:25,prole:'All',hrole:'All',heroN:25};
+let S={matches:[],last:null,mode:'Unranked',custom:[],portraits:{},builds:[],spCustom:[],cur:{},trackBuilds:true};
+const ui={filter:'All',sort:'time',sel:null,hist:'all',histN:25,prole:'All',hrole:'All',heroN:25,bf:{char:null,v:'all'},bsort:'n',bcmp:[],bShow:false,bHidden:false};
 let D=null,pickCb=null,readCtl=null,lastFocus=null,view='home',heroId=null;
 
 const all=()=>ROSTER.concat(S.custom);
@@ -112,12 +112,13 @@ function avgSecs(char){
 /* ---------- saving ---------- */
 // Saved as JSON files in the app's data folder on this PC (see main.js).
 const API=window.mhur;
-const stBody=()=>JSON.parse(JSON.stringify({last:S.last,mode:S.mode,custom:S.custom,queue:S.queue||[]}));
+const stBody=()=>JSON.parse(JSON.stringify({last:S.last,mode:S.mode,custom:S.custom,queue:S.queue||[],cur:S.cur,trackBuilds:S.trackBuilds!==false}));
 const saveErr=e=>toast("Couldn't save that: "+(e?.message||'unknown error'));
 const put=(k,v)=>API.save(k,v).catch(saveErr);
 function saveState(){return put('state',stBody())}
 function saveMatches(){return put('matches',S.matches)}
 function savePortraits(){return put('portraits',S.portraits)}
+function saveBuilds(){return put('builds',{builds:S.builds,spCustom:S.spCustom})}
 function persistMatch(){return saveMatches()}
 function removeMatch(){return saveMatches()}
 function applyState(d){
@@ -127,23 +128,31 @@ function applyState(d){
   // Auto-detected matches it wasn't sure about, waiting for a quick check.
   S.queue=Array.isArray(d.queue)?d.queue.filter(q=>q&&typeof q.id==='string'&&typeof q.char==='string').slice(-50).map(q=>({...q,mode:modeName(q.mode)})):[];
   S.custom=Array.isArray(d.custom)?d.custom.filter(c=>c&&c.id&&c.name).map(c=>({id:String(c.id),name:String(c.name),alt:String(c.alt||''),role:ROLES[c.role]?c.role:'A',side:'',soon:'',custom:true})):[];
+  // Builds (1.5.0): each character's current build, and whether builds are on at all.
+  S.cur={};if(d.cur&&typeof d.cur==='object')for(const [k,v] of Object.entries(d.cur))if(typeof v==='string')S.cur[k]=v;
+  S.trackBuilds=d.trackBuilds!==false;
 }
 function setStatus(t,warn){const el=$('#saveStatus');el.textContent=t;el.classList.toggle('warn',!!warn)}
 
 /* ---------- match panel ---------- */
 function renderMatch(){
   const c=byId(S.last);
-  $('#whoPt').innerHTML=c?pt(c,52):'';
+  $('#whoPt').innerHTML=c?pt(c,124):'';
   $('#whoName').textContent=c?label(c):'Pick a character';
   $('#whoRole').innerHTML=c?chip(c):'';
   $('#whoChange').textContent=c?'Change':'Pick';
+  // Builds: your current build, and the one switch that turns builds on or off everywhere.
+  const wb=$('#whoBuild'),bb=c&&bOn()?buildOf(curBuild(c.id)):null;
+  wb.hidden=bOn()&&!c;
+  wb.innerHTML=!bOn()?'<span class="mute">Builds are off.</span><button class="link" type="button" data-a="bOn">Turn on builds</button>'
+    :c?`<span class="mute">Build</span>${bb?`${bIcons(bb,60)}<b>${esc(bLabel(bb))}</b>${bCostume(bb,64)}`:'<span class="mute">not set</span>'}<span class="wba"><button class="link" type="button" data-a="bCurMain">${bb?'Change':'Set build'}</button><button class="link boff" type="button" data-a="bOff">Turn off builds</button></span>`:'';
   const shot=auto.detect?(auto.autoSave!==false?'Stay on the Rating tab of the results screen for a few seconds.<small>Auto-detect (beta) reads it and saves the match on its own. After a win, confetti can make it take a few extra seconds. If it isn\'t sure about a number, the tracker\'s taskbar icon flashes so you can check it.</small>'
       :'Stay on the Rating tab of the results screen for a second.<small>Auto-detect (beta) spots it and reads your stats and match time on its own, then you check and save.</small>')
     :auto.on&&watching?`Press ${shotKeys()} on the Rating tab of the results screen.<small>The tracker reads your stats and match time on its own, then you check and save.</small>`
     :'Screenshot the Rating tab of the results screen and paste it here.<small>Or turn on auto screenshots and just press F12.</small>';
   $('#steps').innerHTML=[
     auto.detect&&auto.pickChar!==false
-      ?[c?'Check you\'re on the right character.':'Pick your character in the game.','<small>Auto-detect (beta) picks it up when you choose a character on the game\'s character select screen. If it\'s ever wrong, change it above.</small>']
+      ?[c?'Check you\'re on the right character.':'Pick your character in the game.',`<small>Auto-detect (beta) picks it up when you choose a character on the game's character select screen${bOn()&&auto.pickBuild!==false?', along with your build (your two special tunings)':''}. If it's ever wrong, change it above.</small>`]
       :[c?'Check you\'re on the right character.':'Pick the character you\'re playing above.','<small>The results screen doesn\'t say who you played, so change it above when you switch.</small>'],
     ['Play your match.','<small>No timer needed: the results show how long you survived.</small>'],
     [shot,'']].map(([t,sm],i)=>`<li><span class="num" aria-hidden="true">${i+1}</span><span class="txt">${t}${sm}</span></li>`).join('');
@@ -198,14 +207,14 @@ function renderLast(){
   const ago=Date.now()-m.at,when=ago<60000?'just now':ago<3600000?Math.round(ago/60000)+' min ago':ago<43200000?Math.round(ago/3600000)+' h ago':new Date(m.at).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
   box.hidden=false;
   box.innerHTML=`<span class="lbl mute sm">Last match</span><div class="who">${pt(c,40)}<b>${esc(label(c))}</b>${m.win?'<span class="chip" style="color:var(--acc)">Champion</span>':'<span class="mute sm">Not champion</span>'}</div>
-    <div class="lmst"><span><b>${f(m.kos)}</b>KOs</span><span><b>${f(m.dmg)}</b>damage</span><span><b>${f(m.rec)}</b>teammates recovered</span><span><b>${m.est?'~':''}${fmtClock(m.secs)}</b>${esc(m.mode||'Unranked')}</span><span>${esc(when)}</span></div>
+    <div class="lmst"><span><b>${f(m.kos)}</b>KOs</span><span><b>${f(m.dmg)}</b>damage</span><span><b>${f(m.rec)}</b>teammates recovered</span><span><b>${m.est?'~':''}${fmtClock(m.secs)}</b>${esc(m.mode||'Unranked')}</span>${bOn()&&buildOf(m.build)?`<span class="lmb" title="${esc(bLabel(buildOf(m.build)))}">${bIcons(buildOf(m.build),38)}</span>`:''}<span>${esc(when)}</span></div>
     <div class="rowb"><button class="link" type="button" data-edit="${esc(m.id)}">Edit</button><button class="link" type="button" data-del="${esc(m.id)}">Delete</button></div>`;
 }
-function histTable(list,n,moreAct,showChar){
+function histTable(list,n,moreAct,showChar,showBuild){
   const f=v=>v==null?'':Number(v).toLocaleString();
-  return `<div class="scroll"><table class="stack"><thead><tr><th>When</th>${showChar?'<th>Character</th>':''}<th>Mode</th><th>Result</th><th class="n">KOs</th><th class="n">Damage</th><th class="n">Teammates recovered</th><th class="n">Time</th><th><span class="mute">Edit</span></th></tr></thead><tbody>${list.slice(0,n).map(m=>`<tr>
+  return `<div class="scroll"><table class="stack"><thead><tr><th>When</th>${showChar?'<th>Character</th>':''}${showBuild?'<th>Build</th>':''}<th>Mode</th><th>Result</th><th class="n">KOs</th><th class="n">Damage</th><th class="n">Teammates recovered</th><th class="n">Time</th><th><span class="mute">Edit</span></th></tr></thead><tbody>${list.slice(0,n).map(m=>`<tr>
     <td>${esc(new Date(m.at).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</td>
-    ${showChar?`<td>${esc(label(byId(m.char)))}</td>`:''}<td>${esc(m.mode||'Unranked')}</td>
+    ${showChar?`<td>${esc(label(byId(m.char)))}</td>`:''}${showBuild?`<td title="${esc(bLabel(buildOf(m.build)))}">${buildOf(m.build)?bIcons(buildOf(m.build),42):'<span class="mute">–</span>'}</td>`:''}<td>${esc(m.mode||'Unranked')}</td>
     <td class="${m.win?'w':'mute'}">${m.win?'Champion':'–'}</td><td class="n">${f(m.kos)}</td><td class="n">${f(m.dmg)}</td><td class="n">${f(m.rec)}</td>
     <td class="n" title="${m.est?'Estimated':''}">${m.est?'~':''}${fmtClock(m.secs)}</td>
     <td><div class="rowb"><button class="link" type="button" data-edit="${esc(m.id)}">Edit</button><button class="link" type="button" data-del="${esc(m.id)}">Delete</button></div></td></tr>`).join('')}</tbody></table></div>
@@ -234,9 +243,13 @@ function renderHero(id){
   if(!c){box.innerHTML='<a class="back" href="#heroes">← All characters</a><p class="empty">That character isn\'t on your roster.</p>';return}
   document.title=label(c)+' · My Hero Ultra Rumble Tracker';
   const mine=S.matches.filter(m=>m.char===id);
-  const list=ui.filter==='All'?mine:mine.filter(m=>(m.mode||'Unranked')===ui.filter);
+  const byMode=ui.filter==='All'?mine:mine.filter(m=>(m.mode||'Unranked')===ui.filter);
+  // Build filter: "All builds" unless you pick one (it resets when you open another character).
+  if(ui.bf.char!==id){ui.bf={char:id,v:'all'};ui.bcmp=[];ui.bShow=false;ui.bHidden=false}
+  const bon=bOn();if(!bon||(ui.bf.v!=='all'&&ui.bf.v!=='none'&&!buildOf(ui.bf.v)))ui.bf.v='all';
+  const bf=ui.bf.v,list=inBuild(byMode,bf),fb=bf==='all'?null:buildOf(bf);
   const a=agg(list),{t}=playStats(),order=Object.keys(t).sort((x,y)=>t[y]-t[x]),rank=order.indexOf(id)+1;
-  const cur=S.last,has=!!portraitOf(c.id);
+  const cur=S.last,has=!!portraitOf(c.id),cb=buildOf(curBuild(id));
   let h=`<a class="back" href="#heroes">← All characters</a>
   <div class="hh">
     <button class="hpt" type="button" data-a="crop" aria-label="${has?'Change':'Add'} portrait for ${esc(label(c))}">${pt(c,176)}<span class="ed">${has||ptSrc(c)?'Change photo':'Add photo'}</span></button>
@@ -244,14 +257,19 @@ function renderHero(id){
       <div class="hmeta">${chip(c)}<span class="mute">${esc(c.alt||'Original')}</span>${c.side?`<span class="mute">${c.side==='V'?'Villain':'Hero'}</span>`:''}${c.soon?`<span class="chip" style="color:var(--acc)">${esc(c.soon)}</span>`:''}</div>
       <h2 class="comic">${esc(c.name)}</h2>
       <p class="mute" style="margin-top:8px">${rank?`Your number ${rank} most played character`:'Not played yet'}</p>
+      ${bon?`<div class="hbl"><span class="lbl">Current build</span>${cb?`${bIcons(cb,64)}<b>${esc(bLabel(cb))}</b>${bCostume(cb,76)}`:'<span class="mute">Not set</span>'}<button class="link" type="button" data-a="bCur">${cb?'Change':'Set build'}</button></div>`:''}
       <div class="hbtns"><button class="btn pri" type="button" data-a="playas">${cur===id?'Log a match':'Play as '+esc(c.alt||c.name)}</button><button class="btn" type="button" data-a="switchHero">Switch character</button>${list.length?'<button class="btn" type="button" data-a="share">Share stats card</button>':''}</div>
     </div>
   </div>`;
-  if(!mine.length){box.innerHTML=h+`<p class="empty">No matches as ${esc(label(c))} yet. Hit "Play as", then screenshot the results of your next match.</p>`;return}
-  const recent=[...list].sort((x,y)=>x.at-y.at).slice(-20),kl=recent.filter(m=>m.kos!=null),kmax=Math.max(1,...kl.map(m=>m.kos));
+  if(!mine.length){box.innerHTML=h+`<p class="empty">No matches as ${esc(label(c))} yet. Hit "Play as", then screenshot the results of your next match.</p>`+(bon?buildsSection(c,byMode):'');return}
+  const recent=[...list].sort((x,y)=>x.at-y.at).slice(-20);
   const cells=[[a.n,'Matches'],[a.wins,'Champion wins'],[pct(a.wins,a.n),'Win rate'],[n1(avg(a.kos)),'KOs per match'],[nI(a.kos[1]?a.kos[0]:null),'Total KOs'],[nI(a.bestK),'Best KOs'],[nI(avg(a.dmg)),'Damage per match'],[nI(a.dmg[1]?a.dmg[0]:null),'Total damage'],[nI(a.bestD),'Best damage'],[nI(avg(a.rec)),'Teammates recovered per match'],[nI(a.rec[1]?a.rec[0]:null),'Total teammates recovered'],[nI(a.bestR),'Best teammates recovered']];
-  h+=`<div class="hrow"><h3 style="font-size:28px">Career stats</h3><div class="seg" role="group" aria-label="Filter by mode">${['All',...MODES].map(m=>`<button type="button" data-mode="${m}" aria-pressed="${ui.filter===m}">${m==='All'?'All modes':m}</button>`).join('')}</div></div>`;
-  if(!list.length){box.innerHTML=h+`<p class="empty">No ${esc(ui.filter)} matches as ${esc(c.name)} yet.</p>`;return}
+  const bsel=bon?(()=>{const {rows,none}=buildRows(id,byMode);if(!rows.length&&!none)return '';
+    if(fb&&!rows.some(r=>r.id===fb.id))rows.push({id:fb.id,b:fb,a:agg(inBuild(byMode,fb.id))});
+    return `<label class="sm mute bfil">Build <select id="bFil"><option value="all">All builds (${byMode.length})</option>${rows.map(r=>`<option value="${esc(r.id)}"${bf===r.id?' selected':''}>${esc(bLabel(r.b))}${r.b.costume?' · '+esc(r.b.costume):''} (${r.a.n})</option>`).join('')}${none?`<option value="none"${bf==='none'?' selected':''}>Not tagged (${none.a.n})</option>`:''}</select></label>`})():'';
+  h+=`<div class="hrow"><h3 style="font-size:28px">Career stats</h3><div class="hfil">${bsel}<div class="seg" role="group" aria-label="Filter by mode">${['All',...MODES].map(m=>`<button type="button" data-mode="${m}" aria-pressed="${ui.filter===m}">${m==='All'?'All modes':m}</button>`).join('')}</div></div></div>`;
+  if(bf!=='all')h+=`<p class="bnote">${bf==='none'?bIcons(null,46)+'Showing only matches that aren\'t tagged with a build.':`${bIcons(fb,46)}Showing only matches with <b>${esc(bLabel(fb))}</b>${fb.costume?' ('+esc(fb.costume)+')':''}.`} <button class="link" type="button" data-a="bAll">Show all builds</button></p>`;
+  if(!list.length){box.innerHTML=h+`<p class="empty">No ${ui.filter==='All'?'':esc(ui.filter)+' '}matches ${bf==='all'?'':bf==='none'?'without a build tag ':'with this build '}as ${esc(c.name)} yet.</p>`+(bon?buildsSection(c,byMode):'');return}
   h+=`<div class="hstats"><div class="hbig"><span class="lbl">Time played</span><div class="bigt">${fmtDur(a.secs)}</div>
     <p class="lbl">${a.est?`${a.est} of ${a.n} ${a.n===1?'match':'matches'} estimated`:'No estimated times'}</p>
     <span class="lbl" style="display:block;margin-top:16px">Average time survived</span><div class="midt">${avg(a.surv)!=null?fmtClock(avg(a.surv)):'–'}</div>
@@ -259,16 +277,263 @@ function renderHero(id){
     <p class="lbl" style="margin-top:18px">Last ${recent.length} ${recent.length===1?'match':'matches'}, oldest first (yellow = champion)</p>
     <div class="form" role="img" aria-label="${recent.filter(m=>m.win).length} champion wins in the last ${recent.length} matches">${recent.map(m=>`<i class="${m.win?'w':''}" title="${m.win?'Champion':'Not champion'}"></i>`).join('')}</div></div>
     <div class="hgrid2">${cells.map(([v,l])=>`<div><b>${esc(v)}</b><span>${l}</span></div>`).join('')}</div></div>`;
-  if(kl.length>1)h+=`<div class="hsec"><h3>KOs per match</h3><p class="lbl">Your last ${kl.length} matches with KOs logged, oldest first. Yellow bars were champion wins.</p>
-    <div class="kos">${kl.map(m=>`<div title="${m.kos} KOs${m.win?', champion':''}"><span>${m.kos}</span><i class="${m.win?'w':''}" style="height:${m.kos/kmax*80}%"></i></div>`).join('')}</div></div>`;
-  const modes=MODES.filter(md=>mine.some(m=>(m.mode||'Unranked')===md));
-  if(modes.length>1){
-    const cols=[['All modes',agg(mine)],...modes.map(md=>[md,agg(mine.filter(m=>(m.mode||'Unranked')===md))])];
-    const rows=[['Time played',x=>fmtDur(x.secs)],['Matches',x=>x.n],['Champion wins',x=>x.wins],['Win rate',x=>pct(x.wins,x.n)],['KOs per match',x=>n1(avg(x.kos))],['Damage per match',x=>nI(avg(x.dmg))],['Teammates recovered per match',x=>nI(avg(x.rec))]];
-    h+=`<div class="hsec"><h3>By mode</h3><div class="scroll"><table class="cmp"><thead><tr><th></th>${cols.map(([l])=>`<th>${l}</th>`).join('')}</tr></thead><tbody>${rows.map(([l,fn])=>`<tr><td>${l}</td>${cols.map(([,x])=>`<td class="n">${esc(fn(x))}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`;
-  }
-  h+=`<div class="hsec"><h3>Matches</h3>${histTable([...list].sort((x,y)=>y.at-x.at),10,null,false)}</div>`;
+  if(bon)h+=buildsSection(c,byMode);
+  h+=`<div class="hsec"><h3>Matches</h3>${histTable([...list].sort((x,y)=>y.at-x.at),10,null,false,bon)}</div>`;
   box.innerHTML=h;
+}
+
+/* ---------- builds (1.5.0) ----------
+   A build is the pair of special tunings a character has equipped: the "Equipped" box on the
+   game's character select screen. The 10 sub tunings and the tuning levels are left out on
+   purpose (only the two specials change how you play). Each match can be tagged with the build
+   it was played with, and the character page shows and compares your results per build.
+   A build's id is the character plus its two specials, so the same pair in either slot is the
+   same build, and a match's tag still says which build it was if the builds file is ever lost.
+   Builds are optional: "Turn off builds" on a character page hides all of it. */
+const SPX=Array.isArray(window.MHUR_SPECIALS)?window.MHUR_SPECIALS:[];
+const BMIN=5;   // a build ranks with the others (and can be "the best") once it has this many matches
+const spById=id=>SPX.find(s=>s.id===id)||(S.spCustom||[]).find(s=>s.id===id)||null;
+const spName=id=>spById(id)?.name||(/^x-/.test(id)?id.slice(2).replace(/-/g,' ').replace(/^./,c=>c.toUpperCase()):'Unknown special tuning');
+const slug=t=>String(t).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+const bKey=(char,sp)=>char+'|'+(sp.length?[...sp].sort().join('+'):'none');
+const bOn=()=>S.trackBuilds!==false;
+const buildOf=id=>id?S.builds.find(b=>b.id===id)||null:null;
+const charBuilds=(char,hidden)=>S.builds.filter(b=>b.char===char&&(hidden||!b.hide));
+const curBuild=char=>{const id=char&&S.cur[char];return id&&buildOf(id)?id:null};
+const bLabel=b=>!b?'Not tagged':b.sp.length?b.sp.map(spName).join(' + '):'No special tunings';
+const inBuild=(list,f)=>!f||f==='all'?list:f==='none'?list.filter(m=>!buildOf(m.build)):list.filter(m=>m.build===f);
+function spImg(id,size){
+  const s=spById(id);
+  return s?.icon?`<img class="spi" src="${esc(s.icon)}" alt="" width="${size}" height="${size}" title="${esc(s.name)}">`
+    :`<span class="spi spq" style="width:${size}px;height:${size}px;font-size:${Math.round(size*.5)}px" title="${esc(spName(id))}">?</span>`;
+}
+function bIcons(b,size){
+  const none=`<span class="spi spq" style="width:${size}px;height:${size}px;font-size:${Math.round(size*.5)}px">–</span>`;
+  return `<span class="bic">${b&&b.sp.length?b.sp.map(id=>spImg(id,size)).join(''):none+none}</span>`;
+}
+const bCostume=(b,size)=>b&&(b.costume||b.pic)?`<span class="bcos">${b.pic?`<img src="${esc(b.pic)}" alt="" style="height:${size}px">`:''}${esc(b.costume||'')}</span>`:'';
+function cleanBuild(b){
+  if(!b||typeof b.char!=='string'||!Array.isArray(b.sp))return null;
+  const sp=[...new Set(b.sp.filter(x=>typeof x==='string'&&x))].slice(0,2);
+  return {id:bKey(b.char,sp),char:b.char,sp,costume:String(b.costume||'').slice(0,80),pic:okImg(b.pic)?b.pic:'',hide:!!b.hide,at:Number(b.at)||Date.now(),src:b.src==='auto'?'auto':'hand'};
+}
+function applyBuilds(d){
+  d=d||{};
+  S.spCustom=Array.isArray(d.spCustom)?d.spCustom.filter(s=>s&&typeof s.id==='string'&&/^x-/.test(s.id)&&s.name).map(s=>({id:s.id,name:String(s.name).slice(0,60)})):[];
+  const seen=new Set();S.builds=[];
+  for(const b of (Array.isArray(d.builds)?d.builds:[]).map(cleanBuild))if(b&&!seen.has(b.id)){seen.add(b.id);S.builds.push(b)}
+  // A match tagged with a build the file doesn't have (lost, or from an older backup): its tag says
+  // which character and specials it was, so put the build back.
+  let fixed=false;
+  for(const m of S.matches){
+    if(!m.build||buildOf(m.build))continue;
+    const i=m.build.lastIndexOf('|'),rest=m.build.slice(i+1);
+    if(i<1){m.build=null;continue}
+    const b=cleanBuild({char:m.build.slice(0,i),sp:rest==='none'?[]:rest.split('+'),at:m.at});
+    if(b&&b.id===m.build){S.builds.push(b);fixed=true}else m.build=null;
+  }
+  return fixed;
+}
+// The build for these two specials (made if it's new). src: 'auto' when read from the game.
+function ensureBuild(char,sp,src){
+  const id=bKey(char,[...new Set(sp)].slice(0,2));
+  let b=buildOf(id);
+  if(!b){b=cleanBuild({char,sp,src});S.builds=[...S.builds,b];saveBuilds()}
+  else if(b.hide&&src==='auto'){b.hide=false;saveBuilds()}   // seen equipped again: show it again
+  return b.id;
+}
+function setCur(char,id){
+  if(!char||(S.cur[char]||null)===(id||null))return false;
+  const c={...S.cur};if(id)c[char]=id;else delete c[char];S.cur=c;saveState();return true;
+}
+// Stats per build for one character's matches (already filtered by mode).
+function buildRows(char,list){
+  const by=new Map();for(const m of list){const k=buildOf(m.build)?m.build:'none';if(!by.has(k))by.set(k,[]);by.get(k).push(m)}
+  const ids=new Set([...charBuilds(char,ui.bHidden).map(b=>b.id),...[...by.keys()].filter(k=>k!=='none'&&(ui.bHidden||!buildOf(k)?.hide))]);
+  const cur=curBuild(char);if(cur)ids.add(cur);
+  const rows=[...ids].map(id=>({id,b:buildOf(id),ms:by.get(id)||[]})).filter(r=>r.b);
+  for(const r of rows)r.a=agg(r.ms);
+  const none=by.get('none')||[];
+  return {rows,none:none.length?{id:'none',b:null,ms:none,a:agg(none)}:null,hidden:charBuilds(char,true).filter(b=>b.hide).length};
+}
+const BMET={n:['Matches',a=>a.n,a=>a.n.toLocaleString()],wr:['Win rate',a=>a.n?a.wins/a.n:-1,a=>pct(a.wins,a.n)],kos:['KOs per match',a=>avg(a.kos)??-1,a=>n1(avg(a.kos))],
+  dmg:['Damage per match',a=>avg(a.dmg)??-1,a=>nI(avg(a.dmg))],rec:['Teammates recovered per match',a=>avg(a.rec)??-1,a=>nI(avg(a.rec))],surv:['Time survived per match',a=>avg(a.surv)??-1,a=>avg(a.surv)!=null?fmtClock(avg(a.surv)):'–']};
+const fewNote=n=>n?`only ${n} ${n===1?'match':'matches'}`:'no matches yet';
+function buildsSection(c,list){
+  const {rows,none,hidden}=buildRows(c.id,list),cur=curBuild(c.id),[,metOf]=BMET[ui.bsort]||BMET.n;
+  // Builds with fewer than BMIN matches show their numbers but rank below the rest: one lucky win
+  // shouldn't put a brand-new build at the top.
+  rows.sort((x,y)=>(y.a.n>=BMIN)-(x.a.n>=BMIN)||metOf(y.a)-metOf(x.a)||y.a.n-x.a.n||(y.id===cur)-(x.id===cur));
+  ui.bcmp=ui.bcmp.filter(id=>rows.some(r=>r.id===id));
+  const modeTxt=ui.filter==='All'?'':` in ${ui.filter} matches`;
+  let h=`<div class="hsec" id="bSec"><div class="hrow"><div><h3>Builds</h3><p class="lbl">Your results with each pair of special tunings${esc(modeTxt)}. Tick two builds to compare them.</p></div>
+    <div class="bctl"><label class="sm mute">Sort by <select id="bSort">${Object.entries(BMET).map(([k,[l]])=>`<option value="${k}"${ui.bsort===k?' selected':''}>${l}</option>`).join('')}</select></label>
+    <button class="btn" type="button" data-a="bAdd">Add build</button><button class="btn" type="button" data-a="bTag">Tag past matches</button></div></div>`;
+  if(!rows.length&&!none){h+=`<p class="empty">No builds yet. ${auto.detect&&auto.pickBuild!==false?'Open the character select screen in the game and the tracker picks up your special tunings, or a':'A'}dd your build here: the two special tunings you have equipped.</p>`}
+  else{
+    const td=(r,k)=>`<td class="n">${r.a.n?esc(BMET[k][2](r.a)):'–'}</td>`;
+    h+=`<div class="scroll"><table class="stack btab"><thead><tr><th><span class="vh">Compare</span></th><th>Build</th>${['n','wr','kos','dmg','rec','surv'].map(k=>`<th class="n">${{n:'Matches',wr:'Win rate',kos:'KOs',dmg:'Damage',rec:'Recovered',surv:'Survived'}[k]}</th>`).join('')}<th><span class="mute">Edit</span></th></tr></thead><tbody>`;
+    for(const r of rows){
+      const few=r.a.n<BMIN,on=ui.bcmp.includes(r.id);
+      h+=`<tr class="${few?'few':''}${ui.bf.v===r.id?' sel':''}"><td><input type="checkbox" class="bchk" data-bcmp="${esc(r.id)}" ${on?'checked':''} aria-label="Compare ${esc(bLabel(r.b))}"></td>
+        <td><button class="bname" type="button" data-bview="${esc(r.id)}" title="Show this build's stats">${bIcons(r.b,62)}<span class="bt"><b>${esc(bLabel(r.b))}</b>${bCostume(r.b,66)}<span class="bchips">${r.id===cur?'<span class="chip" style="color:var(--acc)">Current</span>':''}${r.b.hide?'<span class="chip mute">Hidden</span>':''}${few?`<span class="chip mute">${fewNote(r.a.n)}</span>`:''}</span></span></button></td>
+        ${['n','wr','kos','dmg','rec','surv'].map(k=>td(r,k)).join('')}<td><div class="rowb"><button class="link" type="button" data-bedit="${esc(r.id)}">Edit</button></div></td></tr>`;
+    }
+    if(none)h+=`<tr class="few untag"><td></td><td><button class="bname" type="button" data-bview="none">${bIcons(null,62)}<span class="bt"><b>Not tagged</b><span class="sm mute">Matches from before you set a build. Use "Tag past matches" to sort them.</span></span></button></td>${['n','wr','kos','dmg','rec','surv'].map(k=>td(none,k)).join('')}<td></td></tr>`;
+    h+='</tbody></table></div>';
+  }
+  h+=`<div class="bfoot"><button class="btn pri" type="button" data-a="bCmp" ${ui.bcmp.length===2?'':'disabled'}>Compare${ui.bcmp.length===2?'':ui.bcmp.length?' (tick one more)':''}</button>
+    ${hidden?`<button class="link" type="button" data-a="bHidden">${ui.bHidden?'Hide':'Show'} hidden builds (${hidden})</button>`:''}
+    <span class="sm mute">A build ranks with the others once it has ${BMIN} matches.</span></div>`;
+  if(ui.bShow&&ui.bcmp.length===2)h+=compareTable(ui.bcmp.map(id=>rows.find(r=>r.id===id)));
+  return h+'</div>';
+}
+function compareTable([L,R]){
+  const lines=[['Matches',a=>a.n,a=>a.n.toLocaleString(),v=>Math.round(v).toLocaleString(),0],['Win rate',a=>a.n?a.wins/a.n*100:null,a=>pct(a.wins,a.n),v=>Math.round(v)+'%',1],
+    ['KOs per match',a=>avg(a.kos),a=>n1(avg(a.kos)),v=>n1(v),1],['Damage per match',a=>avg(a.dmg),a=>nI(avg(a.dmg)),v=>nI(v),1],
+    ['Teammates recovered per match',a=>avg(a.rec),a=>nI(avg(a.rec)),v=>nI(v),1],['Time survived per match',a=>avg(a.surv),a=>avg(a.surv)!=null?fmtClock(avg(a.surv)):'–',v=>fmtClock(v),1],
+    ['Best KOs',a=>a.bestK,a=>nI(a.bestK),v=>nI(v),1],['Best damage',a=>a.bestD,a=>nI(a.bestD),v=>nI(v),1]];
+  const few=[L,R].filter(r=>r.a.n<BMIN);
+  return `<div class="bcmp" id="bCmpBox"><h3 style="font-size:24px">Compare builds</h3><div class="scroll"><table class="cmp"><thead><tr><th></th>
+    ${[L,R].map(r=>`<th><span class="bhd">${bIcons(r.b,54)}<span>${esc(bLabel(r.b))}${r.b.costume?`<small>${esc(r.b.costume)}</small>`:''}</span></span></th>`).join('')}<th>Difference</th></tr></thead><tbody>
+    ${lines.map(([l,val,show,fmt,better])=>{const a=val(L.a),b=val(R.a),both=a!=null&&b!=null&&L.a.n&&R.a.n,d=both?b-a:null;
+      const win=better&&both&&Math.abs(d)>1e-9?(d>0?1:0):-1;
+      const diff=d==null||Math.abs(d)<1e-9?'–':(d>0?'+':'−')+fmt(Math.abs(d));
+      return `<tr><td>${l}</td><td class="n${win===0?' w':''}">${esc(show(L.a))}</td><td class="n${win===1?' w':''}">${esc(show(R.a))}</td><td class="n mute">${esc(diff)}</td></tr>`}).join('')}
+    </tbody></table></div><p class="sm mute" style="margin-top:8px">Yellow is the better number. Difference is the right-hand build minus the left-hand one${ui.filter==='All'?'':`, ${esc(ui.filter)} matches only`}.</p>
+    ${few.length?`<p class="sm" style="color:var(--acc);margin-top:6px">${few.map(r=>esc(bLabel(r.b))+' has '+fewNote(r.a.n)).join(' and ')}, so ${few.length>1?'their':'its'} numbers can still swing a lot.</p>`:''}</div>`;
+}
+
+/* Add or edit a build. Adding: pick the two specials (or none). Editing: only the costume,
+   picture and hidden flag change; different specials make a different build. */
+let BD=null;
+function openBuild(o){
+  const c=byId(o.char);if(!c)return;
+  const b=buildOf(o.id);
+  BD={char:c.id,id:b?b.id:null,sp:b?[...b.sp]:[],none:b?!b.sp.length:false,slot:0,pic:b?b.pic:'',cb:o.cb||null};
+  $('#buildH').textContent=b?'Edit build':'Add a build';
+  $('#bWho').innerHTML=`${pt(c,40)}<b>${esc(label(c))}</b>${chip(c)}`;
+  $('#bSpBox').hidden=!!b;$('#bSpFixed').hidden=!b;
+  if(b)$('#bSpFixed').innerHTML=`<span class="fl">Special tunings</span><div class="who">${bIcons(b,68)}<b style="font-size:22px">${esc(bLabel(b))}</b></div><p class="sm mute" style="margin-top:6px">To use different special tunings, add a new build.</p>`;
+  $('#bNone').checked=BD.none;$('#bq').value='';
+  $('#bCos').value=b?b.costume:'';
+  $('#bCosList').innerHTML=[...new Set(S.builds.map(x=>x.costume).filter(Boolean))].sort().map(n=>`<option value="${esc(n)}">`).join('');
+  $('#bMakeCur').checked=!b||curBuild(c.id)===b.id;
+  $('#bHideRow').hidden=!b;$('#bHide').checked=!!b?.hide;
+  $('#bDel').hidden=!b;$('#bErr').textContent='';
+  renderBuildSlots();renderBuildPic();open('buildOv');
+  if(!b)setTimeout(()=>$('#bq').focus(),30);
+}
+function renderBuildSlots(){
+  if(!BD||BD.id)return;
+  $('#bSlots').innerHTML=[0,1].map(i=>{const id=BD.sp[i];return `<button type="button" class="bslot" data-bslot="${i}" aria-pressed="${!BD.none&&BD.slot===i}" ${BD.none?'disabled':''}>
+    ${id?spImg(id,64):'<span class="spi spq" style="width:40px;height:40px;font-size:20px">+</span>'}<span><span class="sm mute">Special tuning ${i+1}</span><b>${id?esc(spName(id)):'Pick one below'}</b></span>${id?`<span class="bx" data-bclr="${i}" role="button" aria-label="Clear">×</span>`:''}</button>`}).join('');
+  $('#bPickArea').hidden=BD.none;
+  const words=$('#bq').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const from=s=>{const c=byId(s.from);return c?label(c):''};
+  const all=[...SPX,...S.spCustom],used=new Set(S.builds.flatMap(b=>b.sp));
+  // Ones you've used in a build before come first, then A to Z.
+  const hit=all.filter(s=>words.every(w=>(s.name+' '+from(s)+' '+(ALIAS[byId(s.from)?.name]||'')).toLowerCase().includes(w)))
+    .sort((a,b)=>used.has(b.id)-used.has(a.id)||a.name.localeCompare(b.name));
+  const typed=$('#bq').value.trim().slice(0,60);
+  const exact=typed&&all.some(s=>s.name.toLowerCase()===typed.toLowerCase());
+  $('#bSpl').innerHTML=hit.map(s=>`<button type="button" class="spc" data-bsp="${esc(s.id)}" aria-pressed="${BD.sp.includes(s.id)}">${spImg(s.id,54)}<span><b>${esc(s.name)}</b><span class="sm mute">${esc(from(s)||'Added by you')}</span></span></button>`).join('')+
+    (!hit.length?'<p class="sm mute">No special tuning matches that.</p>':'')+
+    (typed&&!exact?`<button type="button" class="btn" data-bnew="1">Use "${esc(typed)}" (a special tuning that isn't on the list yet)</button>`:'');
+}
+function renderBuildPic(){
+  $('#bPic').innerHTML=BD.pic?`<div class="bpic"><img src="${esc(BD.pic)}" alt="Costume picture"><div class="rowb" style="justify-content:flex-start"><button class="link" type="button" data-a="bPicPick">Use a different picture</button><button class="link" type="button" data-a="bPicDel">Remove</button></div></div>`
+    :`<div class="bpdrop" id="bpdrop"><span class="sm">Press <kbd>Ctrl</kbd>+<kbd>V</kbd> to paste a picture, or drop one here.</span><button class="btn" type="button" data-a="bPicPick">Choose picture</button></div>`;
+}
+// A costume picture, shrunk to fit 240 x 240.
+async function buildPic(file){
+  if(!BD||!file||!/^image\//.test(file.type))return;
+  if(file.size>25e6)return toast('That picture is too large.');
+  const url=URL.createObjectURL(file);
+  try{
+    const img=await imgFrom(url),k=Math.min(1,240/Math.max(img.naturalWidth,img.naturalHeight));
+    const cv=document.createElement('canvas');cv.width=Math.max(1,Math.round(img.naturalWidth*k));cv.height=Math.max(1,Math.round(img.naturalHeight*k));
+    const x=cv.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(img,0,0,cv.width,cv.height);
+    let u=cv.toDataURL('image/webp',.86);if(!u.startsWith('data:image/webp'))u=cv.toDataURL('image/png');
+    if(!BD)return;BD.pic=u;renderBuildPic();
+  }catch(e){toast("That picture couldn't be opened. Try a PNG or JPG.")}
+  finally{URL.revokeObjectURL(url)}
+}
+function saveBuild(){
+  if(!BD)return;const err=t=>{$('#bErr').textContent=t};
+  const costume=$('#bCos').value.trim().slice(0,80);
+  let id=BD.id;
+  if(!id){
+    const sp=BD.none?[]:BD.sp.filter(Boolean);
+    if(!BD.none&&sp.length<2)return err(sp.length?'Pick the second special tuning, or tick "No special tunings set yet".':'Pick the two special tunings you have equipped.');
+    id=ensureBuild(BD.char,sp,'hand');
+  }
+  const b=buildOf(id);b.costume=costume;b.pic=okImg(BD.pic)?BD.pic:'';if(BD.id)b.hide=$('#bHide').checked;
+  S.builds=[...S.builds];saveBuilds();
+  if($('#bMakeCur').checked)setCur(BD.char,id);else if(curBuild(BD.char)===id)setCur(BD.char,null);
+  const cb=BD.cb,was=BD.id;close('buildOv');render();
+  toast(was?'Build updated':'Build saved: '+bLabel(b));
+  if(cb)cb(id);
+}
+function deleteBuild(){
+  if(!BD?.id)return;
+  const b=buildOf(BD.id),tagged=S.matches.filter(m=>m.build===b.id).map(m=>m.id),wasCur=curBuild(b.char)===b.id;
+  close('buildOv');
+  S.builds=S.builds.filter(x=>x.id!==b.id);
+  S.matches=S.matches.map(m=>m.build===b.id?{...m,build:null}:m);
+  if(wasCur)setCur(b.char,null);
+  if(ui.bf.v===b.id)ui.bf.v='all';
+  saveBuilds();saveMatches();render();
+  toast(`Build deleted${tagged.length?`. ${tagged.length} ${tagged.length===1?'match is':'matches are'} untagged now`:''}.`,{label:'Undo',fn:()=>{
+    S.builds=[...S.builds.filter(x=>x.id!==b.id),b];const ids=new Set(tagged);
+    S.matches=S.matches.map(m=>ids.has(m.id)?{...m,build:b.id}:m);if(wasCur)setCur(b.char,b.id);
+    saveBuilds();saveMatches();render()}});
+}
+/* Which build do you have on now? (The tracker sets it by itself when it reads the game.) */
+let bpickChar=null;
+function openBuildPick(char){
+  const c=byId(char);if(!c)return;bpickChar=char;
+  const cur=curBuild(char),bs=S.builds.filter(b=>b.char===char&&(!b.hide||b.id===cur));
+  $('#bpickH').textContent='Build for '+label(c);
+  $('#bpickTip').textContent=auto.detect&&auto.pickBuild!==false?'The tracker picks this up by itself when the game\'s character select screen shows your special tunings. Change it here if it\'s ever wrong.':'New matches as this character get tagged with this build until you change it.';
+  $('#bpickList').innerHTML=bs.map(b=>`<button class="card" type="button" data-bcur="${esc(b.id)}" aria-current="${b.id===cur}">${bIcons(b,64)}<span class="ct"><b>${esc(bLabel(b))}</b>${b.costume?`<span class="mute">${esc(b.costume)}</span>`:''}${b.id===cur?'<span class="chip" style="color:var(--acc)">Current</span>':''}</span></button>`).join('')+
+    `<button class="card" type="button" data-bcur="" aria-current="${!cur}">${bIcons(null,64)}<span class="ct"><b>No build</b><span class="mute">Don't tag new matches</span></span></button>`;
+  open('bpickOv');
+}
+/* Tag past matches: a build, and the dates you played it. */
+let tagChar=null;
+const dayStr=t=>{const d=new Date(t);return `${d.getFullYear()}-${two(d.getMonth()+1)}-${two(d.getDate())}`};
+const dayAt=(s,end)=>{const [y,m,d]=String(s||'').split('-').map(Number);return y?new Date(y,m-1,d,end?23:0,end?59:0,end?59:0,end?999:0).getTime():null};
+function openTag(char){
+  const c=byId(char);if(!c)return;tagChar=char;
+  const bs=S.builds.filter(b=>b.char===char),mine=S.matches.filter(m=>m.char===char);
+  if(!bs.length)return toast('Add a build first, then tag your past matches with it.');
+  $('#tagH').textContent='Tag past matches: '+label(c);
+  const cur=curBuild(char);
+  $('#tBuild').innerHTML=bs.map(b=>`<option value="${esc(b.id)}"${b.id===(ui.bf.v!=='all'&&ui.bf.v!=='none'?ui.bf.v:cur)?' selected':''}>${esc(bLabel(b))}${b.costume?' · '+esc(b.costume):''}</option>`).join('')+'<option value="">Not tagged (remove the tag)</option>';
+  const un=mine.filter(m=>!buildOf(m.build)),src=(un.length?un:mine);
+  $('#tFrom').value=dayStr(src.length?Math.min(...src.map(m=>m.at)):Date.now());$('#tTo').value=dayStr(Date.now());
+  $('#tOnly').checked=true;tagCount();open('tagOv');
+}
+function tagPicks(){
+  const from=dayAt($('#tFrom').value),to=dayAt($('#tTo').value,true),only=$('#tOnly').checked,b=$('#tBuild').value||null;
+  return {b,list:S.matches.filter(m=>m.char===tagChar&&(from==null||m.at>=from)&&(to==null||m.at<=to)&&(!only||!buildOf(m.build))&&(m.build||null)!==b)};
+}
+function tagCount(){
+  const {b,list}=tagPicks(),n=list.length;
+  $('#tCount').textContent=n?`${b?'Tags':'Removes the tag from'} ${n} ${n===1?'match':'matches'}.`:'No matches to change with these dates.';
+  $('#tGo').disabled=!n;
+}
+function tagGo(){
+  const {b,list}=tagPicks();if(!list.length)return;
+  const old=new Map(list.map(m=>[m.id,m.build||null]));
+  S.matches=S.matches.map(m=>old.has(m.id)?{...m,build:b}:m);
+  close('tagOv');saveMatches();render();
+  toast(`${b?'Tagged':'Untagged'} ${old.size} ${old.size===1?'match':'matches'}.`,{label:'Undo',fn:()=>{S.matches=S.matches.map(m=>old.has(m.id)?{...m,build:old.get(m.id)}:m);saveMatches();render()}});
+}
+function buildsOff(on){
+  S.trackBuilds=!!on;saveState();render();
+  toast(on?'Builds are on.':'Builds are off everywhere. Your builds and tags are kept, in case you turn them back on.');
 }
 
 /* ---------- views ---------- */
@@ -309,7 +574,7 @@ function openLog(edit){
   if(edit){D={...edit,edit:true,shots:[],filled:{},note:''}}
   else{
     const char=S.last||null,av=avgSecs(char);
-    D={id:newId(),char,mode:S.mode,win:null,kos:null,dmg:null,rec:null,secs:Math.round(av.secs),est:true,shots:[],filled:{},note:estNote(av)};
+    D={id:newId(),char,mode:S.mode,win:null,kos:null,dmg:null,rec:null,secs:Math.round(av.secs),est:true,shots:[],filled:{},note:estNote(av),build:bOn()?curBuild(char):null};
   }
   $('#logH').textContent=D.edit?'Edit match':'Log match';
   fillForm();open('logOv');
@@ -330,6 +595,14 @@ function fillForm(){
   for(const [k,id] of [['kos','#fK'],['dmg','#fD'],['rec','#fH']]){const el=$(id);el.value=D[k]??'';el.classList.toggle('filled',!!D.filled[k])}
   $('#fMin').value=Math.floor(D.secs/60);$('#fSec').value=Math.round(D.secs%60);
   $('#fMode').innerHTML=MODES.map(m=>`<button type="button" data-fmode="${m}" aria-pressed="${(D.mode||'Unranked')===m}">${m}</button>`).join('');
+  // Build: this character's builds (a hidden one only if it's this match's), or not tagged.
+  $('#fBuildBox').hidden=!bOn()||!D.char;
+  if(bOn()&&D.char){
+    const bs=S.builds.filter(b=>b.char===D.char&&(!b.hide||b.id===D.build));
+    $('#fBuild').innerHTML=`<option value="">Not tagged</option>${bs.map(b=>`<option value="${esc(b.id)}"${b.id===D.build?' selected':''}>${esc(bLabel(b))}${b.costume?' · '+esc(b.costume):''}</option>`).join('')}<option value="+">Add a build…</option>`;
+    if(!D.build||!bs.some(b=>b.id===D.build))$('#fBuild').value='';
+    $('#fBuildIc').innerHTML=bIcons(buildOf(D.build),54);
+  }
   $('#fNote').innerHTML=D.note||'';
   $('#fDel').textContent=D.edit?'Delete this match':'';
   $('#fDel').hidden=!D.edit;
@@ -361,10 +634,12 @@ async function saveLog(){
   if(Number.isNaN(mi)||Number.isNaN(se)||(se??0)>59)return err('Match time needs whole minutes and 0–59 seconds.');
   const secs=(mi||0)*60+(se||0);
   if(!secs)return err('Match time can\'t be zero.');
-  const m={id:D.id,char:D.char,mode:D.mode||'Unranked',win:D.win,kos:v.kos,dmg:v.dmg,rec:v.rec,secs,est:!!D.est,at:D.at||Date.now(),shots:(D.shotsN||0)+D.shots.length};
+  const m={id:D.id,char:D.char,mode:D.mode||'Unranked',win:D.win,kos:v.kos,dmg:v.dmg,rec:v.rec,secs,est:!!D.est,at:D.at||Date.now(),shots:(D.shotsN||0)+D.shots.length,
+    build:D.build&&buildOf(D.build)?.char===D.char?D.build:null};
   const i=S.matches.findIndex(x=>x.id===m.id);
   S.matches=i>=0?S.matches.map(x=>x.id===m.id?m:x):[...S.matches,m];
-  if(!D.edit){S.last=m.char;S.mode=m.mode;saveState()}
+  // A new match logged with a build: that's the build this character has on now.
+  if(!D.edit){S.last=m.char;S.mode=m.mode;if(m.build&&bOn())S.cur={...S.cur,[m.char]:m.build};saveState()}
   if(D.fromQueue){S.queue=S.queue.filter(q=>q.id!==D.fromQueue);saveState()}
   const was=D.edit;close('logOv');ui.sel=m.char;render();
   toast(was?'Match updated':'Saved to '+label(byId(m.char)));
@@ -550,7 +825,7 @@ async function readShots(){
       if(auto.autoSave!==false&&D.char&&typeof D.win==='boolean'&&allSure()){saveLog();return}
       if(auto.autoSave!==false){
         syncForm();
-        const q={id:D.id,char:D.char,mode:D.mode,win:D.win,kos:D.kos,dmg:D.dmg,rec:D.rec,secs:D.secs,est:D.est,at:Date.now(),filled:D.filled,note:st.textContent};
+        const q={id:D.id,char:D.char,mode:D.mode,win:D.win,kos:D.kos,dmg:D.dmg,rec:D.rec,secs:D.secs,est:D.est,at:Date.now(),filled:D.filled,note:st.textContent,build:D.build||null};
         S.queue=[...(S.queue||[]),q];saveState();close('logOv');
         notify(`A match needs checking: ${label(byId(q.char))} · ${q.kos??'?'} KOs · ${q.dmg!=null?q.dmg.toLocaleString():'?'} damage. Open the tracker to check it.`);
         API.attention?.(true).catch(()=>{});
@@ -578,6 +853,8 @@ function close(id){
   $('#'+id).hidden=true;
   if(id==='logOv'){readCtl?.abort();readCtl=null;for(const img of $('#fShots').querySelectorAll('img'))URL.revokeObjectURL(img.src);$('#fShots').innerHTML='';D=null;renderMatch();if(det.pending){const f=det.pending;det.pending=null;setTimeout(()=>addShots(f,{auto:true,detect:true}),300)}}
   if(id==='pickOv')pickCb=null;
+  if(id==='buildOv')BD=null;
+  if(id==='bpickOv')bpickChar=null;
   if(id==='cropOv'){CR=null;cropId=null}
   if(id==='shareOv'){shareGen++;const img=$('#shImg');if(img.src.startsWith('blob:'))URL.revokeObjectURL(img.src);img.removeAttribute('src');shareBlob=null}
   if(!anyOpen()&&lastFocus?.isConnected)lastFocus.focus();
@@ -659,7 +936,18 @@ function fitText(x,t,maxW,weight,size,min,fam){let s=size;for(;s>min;s-=2){x.fon
 async function drawCard(id,player){
   const fonts=['400 80px "Lilita One"','400 80px Bangers','700 20px Barlow','600 20px Barlow','500 20px Barlow'];
   await Promise.all(fonts.map(f=>document.fonts.load(f))).catch(()=>{});
-  const c=byId(id),list=S.matches.filter(m=>m.char===id&&(ui.filter==='All'||(m.mode||'Unranked')===ui.filter)),a=agg(list);
+  const c=byId(id),byMode=S.matches.filter(m=>m.char===id&&(ui.filter==='All'||(m.mode||'Unranked')===ui.filter));
+  // Builds: the card shows the build picked in the Build menu (and only its matches), or with
+  // "All builds" the build you've used most (most matches; a tie goes to the more recent one).
+  const bf=bOn()&&ui.bf.char===id?ui.bf.v:'all',list=inBuild(byMode,bf),a=agg(list);
+  let bline=null;
+  if(bOn()){
+    if(bf==='none')bline={lab:'Matches without a build',b:null};
+    else if(bf!=='all')bline={lab:'Build',b:buildOf(bf)};
+    else{const n=new Map(),last=new Map();for(const m of list)if(buildOf(m.build)){n.set(m.build,(n.get(m.build)||0)+1);last.set(m.build,Math.max(last.get(m.build)||0,m.at||0))}
+      const top=[...n].sort((p,q)=>q[1]-p[1]||last.get(q[0])-last.get(p[0]))[0];
+      if(top)bline={lab:'Most used build',b:buildOf(top[0])}}
+  }
   const DW=document.fonts.check('400 20px "Lilita One"')?400:800,SC=2,W=1200,H=675,cv=document.createElement('canvas');cv.width=W*SC;cv.height=H*SC;
   const x=cv.getContext('2d');x.scale(SC,SC);
   const role=ROLES[c.role]||['Unknown','#a7afc0'],rc=getComputedStyle(document.documentElement).getPropertyValue({A:'--as',S:'--st',R:'--ra',T:'--te',P:'--su'}[c.role]||'--mute').trim()||'#a7afc0';
@@ -700,20 +988,40 @@ async function drawCard(id,player){
   x.lineJoin='round';x.lineWidth=6;x.strokeStyle='#000';x.strokeText(nm,RX,NY);x.fillStyle='#fff';x.fillText(nm,RX,NY);
   try{x.letterSpacing='0px'}catch(_){}
   x.fillStyle=MUTE;x.font=`600 20px ${B}`;x.fillText(ui.filter==='All'?'All modes':ui.filter+' matches',RX,164);
+  if(bline){
+    // "Most used build  [icon][icon] Bunny Hop + Hyper Regeneration · costume". Too long: the
+    // costume goes first, then the text gets a little smaller, then the name is cut.
+    const b=bline.b,name=b?bLabel(b):'',IS=58,icons=b?b.sp:[];
+    let extra=b?.costume?' · '+b.costume:'',fs=24;
+    const width=()=>{x.font=`600 ${fs}px ${B}`;let w=x.measureText(bline.lab+'  ').width+icons.length*(IS+6)+(icons.length?6:0);x.font=`700 ${fs}px ${B}`;w+=x.measureText(name).width;x.font=`500 ${fs}px ${B}`;return w+x.measureText(extra).width};
+    if(width()>RW&&b?.costume)extra='';
+    while(fs>16&&width()>RW)fs--;
+    let bx=RX,by=226;x.fillStyle=MUTE;x.font=`600 ${fs}px ${B}`;x.fillText(bline.lab,bx,by);bx+=x.measureText(bline.lab+'  ').width;
+    for(const sid of icons){const sp=spById(sid);let ok=false;
+      if(sp?.icon)try{x.drawImage(await imgFrom(sp.icon),bx,by-IS+20,IS,IS);ok=true}catch(e){}
+      if(!ok){rr(x,bx,by-IS+20,IS,IS,12);x.fillStyle='#3b4152';x.fill();x.fillStyle=MUTE;x.font=`700 26px ${B}`;x.fillText('?',bx+21,by)}
+      bx+=IS+6}
+    if(icons.length)bx+=6;
+    x.font=`500 ${fs}px ${B}`;const ew=x.measureText(extra).width;
+    let nm=name;x.font=`700 ${fs}px ${B}`;while(nm.length>4&&x.measureText(nm).width>RX+RW-bx-ew)nm=nm.slice(0,-2);if(nm!==name)nm=nm.trimEnd()+'…';
+    x.fillStyle=INK;x.fillText(nm,bx,by);bx+=x.measureText(nm).width;
+    if(extra){x.fillStyle=MUTE;x.font=`500 ${fs}px ${B}`;x.fillText(extra,bx,by)}
+  }
+  const SH=bline?44:0;   // everything below moves down a little to make room for the build line
   // headline numbers
   const head=[[fmtDur(a.secs),'Time played',ACC],[avg(a.surv)!=null?fmtClock(avg(a.surv)):'–','Survived per match',INK],[pct(a.wins,a.n),'Win rate',INK],[String(a.n),a.n===1?'Match':'Matches',INK]];
   // each column is as wide as its number or its label, whichever is wider
   const colW=(v,l)=>{x.font=`${DW} ${hs}px ${D}`;const vw=x.measureText(v).width;x.font=`500 18px ${B}`;return Math.max(vw,x.measureText(l).width,100)};
   let hs=72,gap=48;const tw=()=>head.reduce((t,[v,l])=>t+colW(v,l),0)+gap*(head.length-1);while(hs>40&&tw()>RW){hs-=4;if(gap>30)gap-=4}
-  let hx=RX;for(const [v,l,col] of head){const w=colW(v,l);x.fillStyle=col;x.font=`${DW} ${hs}px ${D}`;x.fillText(v,hx,262);x.fillStyle=MUTE;x.font=`500 18px ${B}`;x.fillText(l,hx,292);hx+=w+gap}
+  let hx=RX;for(const [v,l,col] of head){const w=colW(v,l);x.fillStyle=col;x.font=`${DW} ${hs}px ${D}`;x.fillText(v,hx,262+SH);x.fillStyle=MUTE;x.font=`500 18px ${B}`;x.fillText(l,hx,292+SH);hx+=w+gap}
   // stat grid
   const cells=[[nI(a.wins),'Champion wins'],[n1(avg(a.kos)),'KOs per match'],[nI(a.bestK),'Best KOs'],[nI(a.kos[1]?a.kos[0]:null),'Total KOs'],[nI(avg(a.dmg)),'Damage per match'],[nI(a.bestD),'Best damage'],[nI(avg(a.rec)),'Teammates recovered\nper match'],[nI(a.rec[1]?a.rec[0]:null),'Teammates recovered\ntotal']];
-  rr(x,RX-20,326,RW+52,230,18);x.fillStyle='#171b26';x.fill();
-  cells.forEach(([v,l],i)=>{const cx=RX+(i%4)*((RW+16)/4),cy=i<4?392:490;x.fillStyle=INK;x.font=`${DW} 42px ${D}`;x.fillText(v,cx,cy);x.fillStyle=MUTE;x.font=`500 15px ${B}`;l.split('\n').forEach((t,j)=>x.fillText(t,cx,cy+26+j*18))});
+  rr(x,RX-20,326+SH,RW+52,230-SH/2,18);x.fillStyle='#171b26';x.fill();
+  cells.forEach(([v,l],i)=>{const cx=RX+(i%4)*((RW+16)/4),cy=(i<4?392:490)+SH*(i<4?1:.5);x.fillStyle=INK;x.font=`${DW} 42px ${D}`;x.fillText(v,cx,cy);x.fillStyle=MUTE;x.font=`500 15px ${B}`;l.split('\n').forEach((t,j)=>x.fillText(t,cx,cy+26+j*18))});
   // last 20
   const recent=[...list].sort((p,q)=>p.at-q.at).slice(-20);
-  x.fillStyle=MUTE;x.font=`500 16px ${B}`;x.fillText(`Last ${recent.length} · yellow = champion`,RX,592);
-  recent.forEach((m,i)=>{rr(x,RX+i*26,606,20,20,5);x.fillStyle=m.win?ACC:'#3a4258';x.fill()});
+  x.fillStyle=MUTE;x.font=`500 16px ${B}`;x.fillText(`Last ${recent.length} · yellow = champion`,RX,592+SH/2);
+  recent.forEach((m,i)=>{rr(x,RX+i*26,606+SH/2,20,20,5);x.fillStyle=m.win?ACC:'#3a4258';x.fill()});
   return cv;
 }
 async function redrawShare(){
@@ -723,7 +1031,8 @@ async function redrawShare(){
 function openShare(){
   const c=byId(heroId);if(!c)return;
   try{$('#shName').value=localStorage.getItem(NAMEK)||''}catch(e){}
-  $('#shNote').textContent=`Shows ${ui.filter==='All'?'all modes':ui.filter+' matches only'}. Switch the mode on ${c.name}'s page to make a different card.`;
+  const bf=bOn()&&ui.bf.char===c.id?ui.bf.v:'all',bt=bf==='all'?'':bf==='none'?', matches without a build only':', '+bLabel(buildOf(bf))+' only';
+  $('#shNote').textContent=`Shows ${ui.filter==='All'?'all modes':ui.filter+' matches only'}${bt}. Switch the mode${bOn()?' or build':''} on ${c.name}'s page to make a different card.`;
   shareBlob=null;$('#shImg').removeAttribute('src');
   open('shareOv');redrawShare();
 }
@@ -750,6 +1059,8 @@ function toast(msg,act){
 
 /* ---------- events ---------- */
 document.addEventListener('click',e=>{
+  const clr=e.target.closest('[data-bclr]');
+  if(clr&&BD){BD.sp.splice(+clr.dataset.bclr,1);BD.slot=Math.min(BD.sp.length,1);return renderBuildSlots()}
   const b=e.target.closest('button,[data-close]');
   if(!b){const ov=e.target.classList?.contains('ov')?e.target:null;if(ov)close(ov.id);return}
   const d=b.dataset;
@@ -765,7 +1076,41 @@ document.addEventListener('click',e=>{
   if(d.win){D.win=d.win==='1';delete D.filled.win;syncForm();return fillForm()}
   if(d.fmode){D.mode=d.fmode;syncForm();return fillForm()}
   if(d.rmshot!=null){readCtl?.abort();D.shots.splice(+d.rmshot,1);return renderShots()}
+  // builds
+  if(d.bslot!=null&&BD){BD.slot=+d.bslot;renderBuildSlots();return $('#bq').focus()}
+  if((d.bsp||d.bnew)&&BD){
+    let id=d.bsp;
+    if(d.bnew){const name=$('#bq').value.trim().slice(0,60);if(!name)return;id='x-'+slug(name);if(!spById(id)){S.spCustom=[...S.spCustom,{id,name}];saveBuilds()}}
+    const at=BD.sp.indexOf(id);
+    if(at>=0)BD.sp.splice(at,1);                       // tapping a picked one takes it out again
+    else{BD.sp[Math.min(BD.slot,BD.sp.length)]=id;BD.sp=BD.sp.filter(Boolean).slice(0,2)}
+    BD.slot=Math.min(BD.sp.length,1);$('#bq').value='';renderBuildSlots();return $('#bq').focus();
+  }
+  if(d.bview){ui.bf.v=d.bview;render();$('#heroBox .hrow')?.scrollIntoView({behavior:'smooth',block:'start'});return}
+  if(d.bedit)return openBuild({char:heroId,id:d.bedit});
+  if(d.bcur!=null&&bpickChar){const ch=bpickChar;close('bpickOv');setCur(ch,d.bcur||null);render();toast(d.bcur?'Build set: '+bLabel(buildOf(d.bcur)):'No build: new matches won\'t be tagged.');return}
 });
+document.addEventListener('change',e=>{
+  const t=e.target;
+  if(t.id==='bFil'){ui.bf.v=t.value;return render()}
+  if(t.id==='bSort'){ui.bsort=t.value;return render()}
+  if(t.dataset.bcmp){
+    // Up to two ticked (a third replaces the oldest). Only the boxes and the Compare button change,
+    // so the page doesn't jump and the box you ticked keeps its focus.
+    const id=t.dataset.bcmp;ui.bcmp=t.checked?[...ui.bcmp.filter(x=>x!==id),id].slice(-2):ui.bcmp.filter(x=>x!==id);ui.bShow=false;
+    for(const c of document.querySelectorAll('.bchk'))c.checked=ui.bcmp.includes(c.dataset.bcmp);
+    const btn=$('[data-a=bCmp]');if(btn){btn.disabled=ui.bcmp.length!==2;btn.textContent='Compare'+(ui.bcmp.length===1?' (tick one more)':'')}
+    $('#bCmpBox')?.remove();return;
+  }
+  if(t.id==='bNone'&&BD){BD.none=t.checked;return renderBuildSlots()}
+  if(/^(tBuild|tFrom|tTo|tOnly)$/.test(t.id))return tagCount();
+  if(t.id==='bPicFile'){buildPic(t.files[0]);t.value=''}
+});
+$('#bq').addEventListener('input',renderBuildSlots);
+$('#bq').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();const f=$('#bSpl [data-bsp],#bSpl [data-bnew]');if(f&&$('#bq').value.trim())f.click()}});
+$('#bSave').onclick=saveBuild;
+$('#bDel').onclick=deleteBuild;
+$('#tGo').onclick=tagGo;
 function act(a){
   if(/^upd/.test(a))return updAct(a);
   if(a==='manual')openLog();
@@ -782,6 +1127,18 @@ function act(a){
   else if(a==='share')openShare();
   else if(a==='cpick')$('#cFile').click();
   else if(a==='switchHero')openPicker(id=>{location.hash='hero-'+id},'Go to character');
+  else if(a==='bAdd')openBuild({char:heroId});
+  else if(a==='bTag')openTag(heroId);
+  else if(a==='bCmp'){ui.bShow=true;render();$('#bCmpBox')?.scrollIntoView({behavior:'smooth',block:'nearest'})}
+  else if(a==='bHidden'){ui.bHidden=!ui.bHidden;render()}
+  else if(a==='bOff')buildsOff(false);
+  else if(a==='bOn')buildsOff(true);
+  else if(a==='bAll'){ui.bf.v='all';render()}
+  else if(a==='bCur')openBuildPick(heroId);
+  else if(a==='bCurMain')openBuildPick(S.last);
+  else if(a==='bpickAdd'){const ch=bpickChar;close('bpickOv');openBuild({char:ch,cb:id=>{setCur(ch,id);render()}})}
+  else if(a==='bPicPick')$('#bPicFile').click();
+  else if(a==='bPicDel'&&BD){BD.pic='';renderBuildPic()}
   else if(a==='playas'){
     if(S.last!==heroId){S.last=heroId;saveState();toast('Playing '+label(byId(heroId)))}
     location.hash='tracker';
@@ -794,7 +1151,15 @@ async function delMatch(id){
   removeMatch(id);
 }
 $('#whoChange').onclick=()=>openPicker(id=>{S.last=id;saveState();renderMatch()});
-$('#fChange').onclick=()=>{syncForm();openPicker(id=>{if(!D)return;D.char=id;if(D.est&&!D.edit){const av=avgSecs(id);D.secs=Math.round(av.secs);D.note=estNote(av)}fillForm()},'Which character was this match?')};
+$('#fChange').onclick=()=>{syncForm();openPicker(id=>{if(!D)return;D.char=id;if(D.est&&!D.edit){const av=avgSecs(id);D.secs=Math.round(av.secs);D.note=estNote(av)}
+  // A build belongs to one character: a new match takes the new character's current build.
+  if(!D.edit)D.build=bOn()?curBuild(id):null;else if(buildOf(D.build)?.char!==id)D.build=null;
+  fillForm()},'Which character was this match?')};
+$('#fBuild').onchange=e=>{
+  if(!D)return;const v=e.target.value;
+  if(v==='+'){syncForm();e.target.value=D.build||'';openBuild({char:D.char,cb:id=>{if(D){D.build=id;fillForm()}}});return}
+  D.build=v||null;$('#fBuildIc').innerHTML=bIcons(buildOf(D.build),54);
+};
 $('#fSave').onclick=saveLog;
 $('#fDel').onclick=()=>{
   if(D.edit){const id=D.id;close('logOv');delMatch(id)}
@@ -844,9 +1209,9 @@ async function restoreAll(snap){
 const pad2=n=>String(n).padStart(2,'0');
 const stamp=t=>{const d=new Date(t);return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`};
 const today=()=>stamp(Date.now()).slice(0,10);
-const CSVH=['date','character','battle_style','role','mode','champion','kos','damage','teammates_recovered','seconds','time_estimated'];
+const CSVH=['date','character','battle_style','role','mode','champion','kos','damage','teammates_recovered','seconds','time_estimated','build','costume'];
 function csvText(){
-  const rows=[...S.matches].sort((a,b)=>a.at-b.at).map(m=>{const c=byId(m.char)||{};return [stamp(m.at),c.name||m.char,c.alt||'',ROLES[c.role]?.[0]||'',m.mode||'Unranked',m.win?'yes':'no',m.kos??'',m.dmg??'',m.rec??'',m.secs,m.est?'yes':'no']});
+  const rows=[...S.matches].sort((a,b)=>a.at-b.at).map(m=>{const c=byId(m.char)||{},b=buildOf(m.build);return [stamp(m.at),c.name||m.char,c.alt||'',ROLES[c.role]?.[0]||'',m.mode||'Unranked',m.win?'yes':'no',m.kos??'',m.dmg??'',m.rec??'',m.secs,m.est?'yes':'no',b?bLabel(b):'',b?.costume||'']});
   return [CSVH,...rows].map(r=>r.map(v=>{v=String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(',')).join('\r\n');
 }
 $('#csvBtn').onclick=async()=>{
@@ -855,8 +1220,8 @@ $('#csvBtn').onclick=async()=>{
   catch(e){toast("Couldn't save the CSV ("+(e?.message||'error')+').')}
 };
 $('#bakBtn').onclick=async()=>{
-  const body={app:'mhur-tracker',v:1,saved:Date.now(),matches:S.matches,state:{custom:S.custom,last:S.last,mode:S.mode},portraits:S.portraits};
-  try{const f=await API.saveFile({name:`mhur-tracker-backup-${today()}.json`,data:JSON.stringify(body),filters:[{name:'Tracker backup',extensions:['json']}]});if(f)toast('Backup saved: every match, portrait and added character.',{label:'Show in folder',fn:()=>API.showFile(f)})}
+  const body={app:'mhur-tracker',v:1,saved:Date.now(),matches:S.matches,state:{custom:S.custom,last:S.last,mode:S.mode,cur:S.cur,trackBuilds:S.trackBuilds!==false},portraits:S.portraits,builds:{builds:S.builds,spCustom:S.spCustom}};
+  try{const f=await API.saveFile({name:`mhur-tracker-backup-${today()}.json`,data:JSON.stringify(body),filters:[{name:'Tracker backup',extensions:['json']}]});if(f)toast('Backup saved: every match, build, portrait and added character.',{label:'Show in folder',fn:()=>API.showFile(f)})}
   catch(e){toast("Couldn't save the backup ("+(e?.message||'error')+').')}
 };
 function parseCsv(t){
@@ -893,24 +1258,35 @@ function importCsv(text){
   const rows=parseCsv(text.replace(/^﻿/,''));if(rows.length<2)throw new Error('That CSV has no matches in it.');
   const h=rows[0].map(x=>x.trim().toLowerCase()),col=k=>h.indexOf(k);
   if(col('character')<0||col('champion')<0)throw new Error("That CSV wasn't made by the tracker (it needs character and champion columns).");
-  const added=[],ms=[];let skipped=0,i=0;
+  const added=[],ms=[],builds=[];let skipped=0,i=0;
   for(const r of rows.slice(1)){
     const g=k=>col(k)>=0?r[col(k)]??'':'';
     if(!g('character').trim()){skipped++;continue}
     const secs=intOrNull(g('seconds'));
     const m={id:newId()+(i++).toString(36),char:charFor(g('character'),g('battle_style'),g('role'),added),mode:modeName(g('mode')),win:yes(g('champion')),kos:intOrNull(g('kos')),dmg:intOrNull(g('damage')),rec:intOrNull(g('teammates_recovered')),secs:secs||600,est:secs?yes(g('time_estimated')):true,at:whenOf(g('date'))||Date.now(),shots:0};
+    const bn=g('build').trim();if(bn)builds.push([m,bn,g('costume').trim()]);
     if(dupe(m,S.matches)||dupe(m,ms)){skipped++;continue}
     ms.push(m);
   }
-  return {ms,added,portraits:{},skipped};
+  return {ms,added,portraits:{},skipped,csvBuilds:builds};
+}
+// A build written in a CSV ("Bunny Hop + Hyper Regeneration"): its specials by name.
+function buildFromCsv(char,text,costume){
+  const sp=/^no special tunings$/i.test(text)?[]:text.split(/\s*\+\s*/).filter(Boolean).slice(0,2).map(n=>{
+    const k=n.toLowerCase(),s=[...SPX,...S.spCustom].find(x=>x.name.toLowerCase()===k);if(s)return s.id;
+    const id='x-'+slug(n);if(!spById(id))S.spCustom=[...S.spCustom,{id,name:n.slice(0,60)}];return id});
+  const id=ensureBuild(char,sp,'hand'),b=buildOf(id);
+  if(costume&&!b.costume)b.costume=costume.slice(0,80);
+  return id;
 }
 function importBackup(o){
   if(!o||o.app!=='mhur-tracker'||!Array.isArray(o.matches))throw new Error("That file isn't a tracker backup.");
   const added=(o.state?.custom||[]).filter(c=>c&&c.id&&c.name&&!byId(c.id)).map(c=>({id:String(c.id),name:String(c.name).slice(0,60),alt:String(c.alt||'').slice(0,60),role:ROLES[c.role]?c.role:'A',side:'',soon:'',custom:true}));
   const ms=[];let skipped=0;
-  for(const m of o.matches.filter(valid).map(norm)){if(dupe(m,S.matches)||dupe(m,ms)){skipped++;continue}ms.push({id:String(m.id||newId()),char:m.char,mode:modeName(m.mode),win:m.win,kos:intOrNull(m.kos),dmg:intOrNull(m.dmg),rec:intOrNull(m.rec),secs:intOrNull(m.secs)||600,est:!!m.est,at:Number(m.at)||Date.now(),shots:Number(m.shots)||0})}
+  for(const m of o.matches.filter(valid).map(norm)){if(dupe(m,S.matches)||dupe(m,ms)){skipped++;continue}ms.push({id:String(m.id||newId()),char:m.char,mode:modeName(m.mode),win:m.win,kos:intOrNull(m.kos),dmg:intOrNull(m.dmg),rec:intOrNull(m.rec),secs:intOrNull(m.secs)||600,est:!!m.est,at:Number(m.at)||Date.now(),shots:Number(m.shots)||0,build:typeof m.build==='string'&&m.build.startsWith(m.char+'|')?m.build:null})}
   const portraits={};for(const [k,v] of Object.entries(o.portraits||{}))if(okImg(v)&&!S.portraits[k])portraits[k]=v;
-  return {ms,added,portraits,skipped};
+  const builds=o.builds&&typeof o.builds==='object'?{builds:Array.isArray(o.builds.builds)?o.builds.builds:[],spCustom:Array.isArray(o.builds.spCustom)?o.builds.spCustom:[],cur:o.state?.cur&&typeof o.state.cur==='object'?o.state.cur:{}}:null;
+  return {ms,added,portraits,skipped,builds};
 }
 $('#impBtn').onclick=async()=>{
   let f;try{f=await API.openFile({filters:[{name:'Tracker backup or CSV',extensions:['json','csv']}]})}catch(e){return toast("Couldn't open that file.")}
@@ -919,12 +1295,21 @@ $('#impBtn').onclick=async()=>{
   try{r=/\.json$/i.test(f.name)?importBackup(JSON.parse(f.text)):importCsv(f.text)}
   catch(e){return toast(e instanceof SyntaxError?"That file isn't a tracker backup.":e.message)}
   const np=Object.keys(r.portraits).length;
-  if(!r.ms.length&&!np&&!r.added.length)return toast(r.skipped?`Nothing new: all ${r.skipped} matches are already here.`:'Nothing to add from that file.');
+  if(!r.ms.length&&!np&&!r.added.length&&!(r.builds?.builds||[]).some(b=>b&&!buildOf(cleanBuild(b)?.id)))return toast(r.skipped?`Nothing new: all ${r.skipped} matches are already here.`:'Nothing to add from that file.');
   if(r.added.length){S.custom=[...S.custom,...r.added];saveState()}
-  if(r.ms.length){S.matches=[...S.matches,...r.ms];saveMatches()}
+  // Builds: tags from a CSV's build column, or the builds a backup file carries.
+  let nb=0;
+  if(r.csvBuilds?.length){const keep=new Set(r.ms);for(const [m,bn,cos] of r.csvBuilds)if(keep.has(m))m.build=buildFromCsv(m.char,bn,cos);saveBuilds()}
+  if(r.builds){
+    for(const s of r.builds.spCustom||[])if(s&&/^x-/.test(s.id)&&s.name&&!spById(s.id))S.spCustom=[...S.spCustom,{id:s.id,name:String(s.name).slice(0,60)}];
+    for(const b of (r.builds.builds||[]).map(cleanBuild))if(b&&!buildOf(b.id)){S.builds=[...S.builds,b];nb++}
+    for(const [k,v] of Object.entries(r.builds.cur||{}))if(!S.cur[k]&&buildOf(v))S.cur={...S.cur,[k]:v};
+    saveBuilds();saveState();
+  }
+  if(r.ms.length){S.matches=[...S.matches,...r.ms];if(applyBuilds({builds:S.builds,spCustom:S.spCustom}))saveBuilds();saveMatches()}
   if(np){S.portraits={...S.portraits,...r.portraits};savePortraits()}
   render();
-  const bits=[`Added ${r.ms.length} ${r.ms.length===1?'match':'matches'}`];if(np)bits.push(`${np} ${np===1?'portrait':'portraits'}`);if(r.added.length)bits.push(`${r.added.length} added ${r.added.length===1?'character':'characters'}`);
+  const bits=[`Added ${r.ms.length} ${r.ms.length===1?'match':'matches'}`];if(nb)bits.push(`${nb} ${nb===1?'build':'builds'}`);if(np)bits.push(`${np} ${np===1?'portrait':'portraits'}`);if(r.added.length)bits.push(`${r.added.length} added ${r.added.length===1?'character':'characters'}`);
   toast(bits.join(', ')+(r.skipped?`. Skipped ${r.skipped} already here.`:'.'));
 };
 $('#dataBtn').onclick=()=>API.openData();
@@ -939,14 +1324,16 @@ $('#updBtn').onclick=async()=>{
     else if(s.status==='error')toast("Couldn't check for updates: "+s.error);
   }finally{b.disabled=false;b.textContent='Check for updates'}
 };
-document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;for(const id of ['clearOv','shareOv','cropOv','pickOv','logOv'])if(!$('#'+id).hidden){close(id);break}});
+document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;for(const id of ['clearOv','shareOv','cropOv','buildOv','tagOv','bpickOv','pickOv','logOv'])if(!$('#'+id).hidden){close(id);break}});
 const cropping=()=>!$('#cropOv').hidden;
-document.addEventListener('paste',e=>{const fs=[...(e.clipboardData?.files||[])].filter(f=>/^image\//.test(f.type));if(!fs.length)return;e.preventDefault();if(cropping())loadCrop(fs[0]);else addShots(fs)});
+const building=()=>!$('#buildOv').hidden;
+document.addEventListener('paste',e=>{const fs=[...(e.clipboardData?.files||[])].filter(f=>/^image\//.test(f.type));if(!fs.length)return;e.preventDefault();if(cropping())loadCrop(fs[0]);else if(building())buildPic(fs[0]);else if(!$('#tagOv').hidden||!$('#bpickOv').hidden)return;else addShots(fs)});
 const hasFiles=e=>[...(e.dataTransfer?.types||[])].includes('Files');
-const dropEl=()=>cropping()?$('#cdrop'):$('#drop');
+const dropEl=()=>cropping()?$('#cdrop'):building()?$('#bpdrop')||$('#bPic'):$('#drop');
+const unOver=()=>{for(const el of [$('#drop'),$('#cdrop'),$('#bpdrop')])el?.classList.remove('over')};
 document.addEventListener('dragover',e=>{if(!hasFiles(e))return;e.preventDefault();dropEl().classList.add('over')});
-document.addEventListener('dragleave',e=>{if(!e.relatedTarget){$('#drop').classList.remove('over');$('#cdrop').classList.remove('over')}});
-document.addEventListener('drop',e=>{if(!hasFiles(e))return;e.preventDefault();$('#drop').classList.remove('over');$('#cdrop').classList.remove('over');if(cropping())loadCrop(e.dataTransfer.files[0]);else addShots(e.dataTransfer.files)});
+document.addEventListener('dragleave',e=>{if(!e.relatedTarget)unOver()});
+document.addEventListener('drop',e=>{if(!hasFiles(e))return;e.preventDefault();unOver();if(cropping())loadCrop(e.dataTransfer.files[0]);else if(building())buildPic(e.dataTransfer.files[0]);else if(!$('#tagOv').hidden||!$('#bpickOv').hidden)return;else addShots(e.dataTransfer.files)});
 
 /* ---------- auto screenshots: watch the screenshots folder ---------- */
 // Steam saves F12 screenshots for each game in its own folder, so the tracker
@@ -1025,6 +1412,7 @@ function detHtml(){
     }else h+='<div class="row"><button class="link" type="button" data-a="detPick">Pick the game window</button><button class="link" type="button" data-a="detOff">Turn off</button></div>';
     h+=`<label class="chk"><input type="checkbox" id="detSave" ${auto.autoSave!==false?'checked':''}> Save automatically when the numbers check out</label>`;
     h+=`<label class="chk"><input type="checkbox" id="detChar" ${auto.pickChar!==false?'checked':''}> Pick my character from the character select screen</label>`;
+    if(bOn())h+=`<label class="chk"><input type="checkbox" id="detBuild" ${auto.pickBuild!==false?'checked':''}> Pick up my build (special tunings) from the character select screen</label>`;
   }
   return h+'</div>';
 }
@@ -1082,7 +1470,7 @@ async function detTick(){
   try{
     const b=await grab();if(!b)return;
     const r=MHURReader.isResults(b);
-    if(!r.hit&&auto.pickChar!==false)await pickTick(b).catch(e=>console.warn('[pick]',e));
+    if(!r.hit&&(auto.pickChar!==false||(bOn()&&auto.pickBuild!==false)))await pickTick(b).catch(e=>console.warn('[pick]',e));
     b.close?.();
     det.blank=r.blank?det.blank+1:0;
     if(det.phase==='watching'){if(r.hit){if(++det.hits>=1)await detRead()}else det.hits=0}
@@ -1112,7 +1500,9 @@ async function pickTick(b){
     // new after the lobby, or after the select screen has been gone a few seconds (in case the
     // lobby went by unseen).
     const back=now-pk.selAt>3500;pk.selAt=now;
-    if(!s||!s.open||prev==='lobby'||back)s=pk.ses={open:true,first:null,firstAt:now,cand:null,sig:null,id:undefined,readAt:0,lobbyTries:0,reading:0,lobbyQueued:false};
+    // (A new visit reads everyone's build again too: you may have changed tunings in between.)
+    if(!s||!s.open||prev==='lobby'||back){s=pk.ses={open:true,first:null,firstAt:now,cand:null,sig:null,id:undefined,readAt:0,lobbyTries:0,reading:0,lobbyQueued:false};eq.sig=null}
+    if(bOn()&&auto.pickBuild!==false)await eqLook(b,sc).catch(e=>console.warn('[build]',e));
     // Same panel as last time: nothing new to read (a failed read is retried every 2 seconds).
     if(MHURReader.sigDiff(sc.sig,s.sig)<6&&(s.id!==null||now-s.readAt<2000))return;
     s.sig=sc.sig;s.id=undefined;s.readAt=now;
@@ -1138,8 +1528,8 @@ async function pkRun(){
   pkBusy=true;
   while(pkQ.length){
     const j=pkQ.shift();
-    try{await(j.kind==='select'?pkSelect(j):pkLobby(j))}catch(e){console.warn('[pick]',e)}
-    if(j.kind==='select')j.ses.reading--;else j.ses.lobbyQueued=false;
+    try{await(j.kind==='select'?pkSelect(j):j.kind==='eq'?eqRun(j):pkLobby(j))}catch(e){console.warn('[pick]',e)}
+    if(j.kind==='select')j.ses.reading--;else if(j.kind==='lobby')j.ses.lobbyQueued=false;else eq.busy=false;
   }
   pkBusy=false;
 }
@@ -1152,6 +1542,7 @@ async function pkSelect(j){
   // that's who you're playing, whatever the tracker thought.
   if(!s.first&&j.at-s.firstAt<4000&&j.okGrey){s.first=id;autoPick(id)}
   s.cand=id;
+  eqApply();
 }
 async function pkLobby(j){
   const s=j.ses;if(!s.open||!s.cand||!j.pngs[0])return;
@@ -1165,9 +1556,55 @@ async function pkLobby(j){
   if(id)autoPick(id);
 }
 function autoPick(id){
-  if(!byId(id)||S.last===id)return;
+  if(auto.pickChar===false||!byId(id)||S.last===id)return;
   S.last=id;saveState();renderMatch();
-  toast('Playing '+label(byId(id))+' (picked from the game)');
+  const b=bOn()?buildOf(curBuild(id)):null;
+  toast('Playing '+label(byId(id))+' (picked from the game)'+(b?' · '+bLabel(b):''));
+}
+/* ---------- picking up your build from the game (1.5.0) ----------
+   While the character select screen is up, the "Equipped" box shows the two special tunings of
+   whoever the panel shows. Each look reads both names and matches both icons (the icon only shows
+   every other second or so, swapping with a face). A slot is settled when two looks in a row agree,
+   so a look caught mid-change can't decide it. Once both are settled and the panel's character is
+   known, that becomes the character's current build. This happens for every character you look
+   at, so the builds of everyone you browse stay up to date. */
+const eq={sig:null,gen:0,v:[[],[]],looks:0,done:false,busy:false};
+let eqRefs=null,eqRefsP=null;
+function eqLoadRefs(){
+  if(!eqRefsP)eqRefsP=Promise.all(SPX.map(s=>imgFrom(s.icon).then(img=>({id:s.id,vec:MHURReader.iconRef(img)}),()=>null))).then(r=>{eqRefs=r.filter(Boolean)});
+  return eqRefsP;
+}
+async function eqLook(b,sc){
+  if(!eqRefs){eqLoadRefs();return}
+  if(MHURReader.sigDiff(sc.sig,eq.sig)>=6){eq.sig=sc.sig;eq.gen++;eq.v=[[],[]];eq.looks=0;eq.done=false}
+  if(eq.done||eq.busy||eq.looks>=15||!MHURReader.equipped(b))return;
+  eq.looks++;eq.busy=true;
+  const icons=[0,1].map(i=>MHURReader.matchIcon(b,i,eqRefs));
+  pkQueue({kind:'eq',gen:eq.gen,icons,pngs:await MHURReader.eqPngs(b)});
+}
+async function eqRun(j){
+  if(j.gen!==eq.gen||eq.done)return;
+  const t=await API.ocr(j.pngs);
+  if(j.gen!==eq.gen||eq.done)return;
+  const names=[...SPX,...S.spCustom];
+  [0,1].forEach(i=>{
+    const n=MHURReader.matchSpecial(names,t[i]||''),ic=j.icons[i],sure=ic&&ic.d<0.18&&ic.d2-ic.d>0.06;
+    // The name decides; a clear icon backs it up or, when the name has scrolled out of view, stands in.
+    const v=n?.none?'none':n?(sure&&ic.id!==n.id?null:n.id):sure?ic.id:null;
+    if(v)eq.v[i].push(v);
+  });
+  eqApply();
+}
+function eqApply(){
+  const s=pk.ses;
+  if(eq.done||!s||!s.id||MHURReader.sigDiff(s.sig,eq.sig)>=6)return;
+  const set=eq.v.map(v=>v.length>=2&&v[v.length-1]===v[v.length-2]?v[v.length-1]:null);
+  if(!set[0]||!set[1])return;
+  eq.done=true;
+  const char=s.id,id=ensureBuild(char,set.filter(x=>x!=='none'),'auto');
+  if(!setCur(char,id))return;
+  if(view==='hero'&&heroId===char||char===S.last)render();
+  if(char===S.last)toast('Build: '+bLabel(buildOf(id))+' (picked up from the game)');
 }
 
 /* Reading a results screen. Watching for it stays at one picture a second. Once it's found,
@@ -1250,7 +1687,8 @@ async function detRead(){
   keepShot(b,D);renderShots();readShots();
 }
 document.addEventListener('change',e=>{if(e.target&&e.target.id==='detSave'){auto.autoSave=e.target.checked;saveAuto();renderMatch()}
-  if(e.target&&e.target.id==='detChar'){auto.pickChar=e.target.checked;if(pk.ses)pk.ses.open=false;saveAuto();renderMatch()}});
+  if(e.target&&e.target.id==='detChar'){auto.pickChar=e.target.checked;if(pk.ses)pk.ses.open=false;saveAuto();renderMatch()}
+  if(e.target&&e.target.id==='detBuild'){auto.pickBuild=e.target.checked;eq.done=false;eq.looks=0;saveAuto()}});
 async function detAct(a){
   if(a==='detOn'){auto.detect=true;saveAuto();detStart();renderMatch()}
   else if(a==='detOff'){auto.detect=false;saveAuto();detStop();renderAuto();renderMatch()}
@@ -1291,6 +1729,7 @@ async function boot(){
     // Rewrite matches saved with the old "Normal" mode name once, so the file says Unranked too.
     if(raw.some((m,i)=>m.mode!==S.matches[i].mode))saveMatches();
     applyState(d.state);
+    if(applyBuilds(d.builds))saveBuilds();
     const p={};for(const [k,v] of Object.entries(d.portraits||{}))if(okImg(v)||v==='')p[k]=v;S.portraits=p;
     setStatus('Saved on this PC');
   }catch(e){setStatus("Couldn't load your saved stats ("+(e?.message||'error')+').',true)}

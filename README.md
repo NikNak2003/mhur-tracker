@@ -17,6 +17,7 @@ Turn on <b>auto-detect</b> and it logs your matches by itself, or press <b>F12</
 
 ## Contents
 
+- [What's new in 1.5.0](#whats-new-in-150)
 - [What's new in 1.4.2](#whats-new-in-142)
 - [What's new in 1.4.1](#whats-new-in-141)
 - [What's new in 1.4.0](#whats-new-in-140)
@@ -25,6 +26,7 @@ Turn on <b>auto-detect</b> and it logs your matches by itself, or press <b>F12</
 - [What it does](#what-it-does)
 - [Download and install](#download-and-install)
 - [Tutorial: your first match](#tutorial-your-first-match)
+- [Builds](#builds)
 - [How the screenshot reading works](#how-the-screenshot-reading-works)
 - [What it tracks](#what-it-tracks)
 - [Your data](#your-data)
@@ -34,6 +36,17 @@ Turn on <b>auto-detect</b> and it logs your matches by itself, or press <b>F12</
 - [How it was made](#how-it-was-made)
 - [Building it yourself](#building-it-yourself)
 - [Credits and license](#credits-and-license)
+
+## What's new in 1.5.0
+
+- **Builds:** the tracker now knows which two special tunings you had on in each match. Every character page compares your results per build: win rate, KOs, damage, Teammates Recovered and time survived. Pick one build to see all of that character's stats for just that build, or tick two builds and press **Compare** to see them side by side.
+- **Picks up your build by itself:** with auto-detect on, the tracker reads your special tunings from the game's character select screen, for every character you look at. You can also add builds by hand, with the costume's name and picture.
+- **Tag past matches:** sort your older matches into builds by the days you played each one.
+- **Share card:** your stats card now shows your most used build, or the build you picked.
+- **Optional:** don't want builds? Click **Turn off builds** on the Tracker tab and the tracker looks just like before.
+- **Cleaner pages:** bigger pictures for your character and builds, the KOs-per-match chart and the By mode table are gone from character pages (the mode buttons already show the same numbers), and the character card on the Tracker tab no longer follows you as you scroll.
+
+See [Builds](#builds) for how it works.
 
 ## What's new in 1.4.2
 
@@ -79,6 +92,7 @@ My Hero Ultra Rumble only shows your stats for one match at a time. This tracker
 - your **average time survived** per match for each character
 - which characters you're best on, on a billboard you can rank by any stat
 - a share card with your stats for any character, ready to paste into Discord or Reddit
+- **builds:** how each pair of special tunings really works out for you, like whether Bunny Hop + Hyper Regeneration keeps you alive longer than Acceleration + Revenge Strike
 
 With **auto-detect (beta)** on, you don't have to do anything: stay on the results screen for a few seconds and the match saves itself. Prefer to stay in control? Press **F12** on the results screen instead, check the numbers it filled in, and click **Save**.
 
@@ -140,7 +154,7 @@ The **Career** section ranks your characters on a billboard. Use **Rank by** to 
 
 ![Career billboard and character card](docs/career.png)
 
-Click **Open full character page** for everything about one character: totals, averages, bests, your last 20 results, a KOs-per-match chart, a per-mode breakdown and your 10 most recent matches (every match still counts in the stats).
+Click **Open full character page** for everything about one character: totals, averages, bests, your last 20 results, your builds and your 10 most recent matches (every match still counts in the stats). The mode buttons switch every number to All modes, Unranked, Ranked or Other.
 
 ![A character page](docs/character.png)
 
@@ -157,6 +171,20 @@ On any character page, **Share stats card** makes an image like this one. Copy i
 - **Paste or drop a screenshot:** press **Ctrl+V** in the tracker, drop an image onto the Results screenshot box, or click **Choose screenshot**. It needs to be a full-screen screenshot.
 - **By hand:** click **Log a match** and type the numbers in. Without a screenshot, the match time starts as your average, and you can type the real time over it.
 - **Fix a mistake:** every match has **Edit** and **Delete** in its history list and on the Last match card.
+
+## Builds
+
+A build is the two **special tunings** a character has equipped: the "Equipped" box on the game's character select screen. The tracker tags each match with the build you played it with, so you can see what your builds actually do for you. Maybe Bunny Hop + Hyper Regeneration keeps you alive longer, while Acceleration + Revenge Strike gets you more KOs.
+
+- **Your current build** shows under your character on the Tracker tab and on the character page. New matches get tagged with it.
+- **With auto-detect on,** the tracker picks it up by itself. Whenever the character select screen shows a character, it reads the two special tunings in the Equipped box. It does this for every character you look at, so if you change your tunings, it notices the next time you open character select.
+- **By hand:** on a character page, click **Add build** and pick the two special tunings. You can add the costume's name and a picture too: on [UltraRumble.com](https://ultrarumble.com), right-click the costume's picture, choose Copy image, then press **Ctrl+V** in the tracker.
+- **On the character page,** the **Build** menu next to the mode buttons shows every stat for just one build. The **Builds** list ranks your builds by any stat. Tick two and press **Compare** to see them side by side, with the better number in yellow.
+- **Fewer than 5 matches:** a build's numbers show right away, but it's marked "only 3 matches" and ranks below builds with 5 or more, so one lucky win can't put a brand-new build on top.
+- **Matches from before 1.5.0:** use **Tag past matches** to tag them by the days you played each build. Any match's build can also be changed with **Edit**.
+- **Share stats card:** shows your most used build, or, if you picked a build in the Build menu, that build with only its stats.
+- **Hide or turn off:** hide a build you don't use anymore (its matches still count in "All builds"). Or click **Turn off builds** under your build on the Tracker tab: that turns builds off for every character, stops the tracker reading your special tunings, and hides all of it. Your builds and tags are kept in case you turn them back on, from the same spot.
+- Only the two special tunings count. The 10 other tunings and the tuning levels don't change the build, and the same two specials in either slot are the same build.
 
 ## How the screenshot reading works
 
@@ -179,6 +207,7 @@ There's no chatbot or online service involved. Everything happens on your PC:
 4. **It only saves by itself when it's sure.** Every number has to match its points: damage × 1.5, KOs × 1000, seconds × 3, and Teammates Recovered equal to its points. After a win, confetti can hide some of those, so it keeps looking at just those rows twice a second, for up to 15 seconds, until each one has been seen clearly. The big points numbers sometimes read one digit off (a 7 as a 1) or with a digit or two that can't be made out, so a stat that reads the same on several looks with points that close counts as sure too. Anything it can't confirm goes to the to-check list instead, filled in with the number most of its looks agreed on.
 5. **It reads each match once.** It doesn't look for new results until the results screen has been gone for a few seconds, and it skips results that match a match you already have.
 6. **It also watches for the character select screen.** When the panel with the role, battle style and name is showing, it reads it (only when it changes, so browsing costs a quick read per character). The panel's color gives the role, and the name and battle style have to match a character in the tracker's list. When you're back in the lobby, it finds your player card by its Change Character button (solo, duos and team lobbies each put it somewhere else, and it turns grey while your team is readied up) and reads it: if the card's battle style and color match the last character you looked at, you picked them; if they still match the one you had, you pressed Close. Character select always opens on the character you have, so each time you open it, the tracker re-checks.
+7. **It also picks up your build** (1.5.0). On the character select screen, the Equipped box shows the special tunings of whoever you're looking at. The tracker reads both names and compares both icons with the 68 special tuning icons, because long names scroll out of view and each icon swaps with a character's face every second or so. A special tuning counts once two looks in a row agree, and then the pair becomes that character's current build.
 
 ## What it tracks
 
@@ -190,8 +219,9 @@ There's no chatbot or online service involved. Everything happens on your PC:
 | Teammates Recovered | "Teammates Recovered: 812" (HP you healed for your team) |
 | Match time | "Survived for 18 m 33 s". This pauses while you're K.O.'d and waiting for a revive, so it's exactly how long you played the character. |
 | Mode | the title: Ranked, Unranked, or Other for anything else |
+| Build | your two special tunings: the Equipped box on the character select screen (auto-detect), or picked by you |
 
-From those, each character gets time played, average time survived, matches, champion wins, win rate, KOs, damage and Teammates Recovered per match (with totals and bests), your last 20 results and a breakdown by mode.
+From those, each character gets time played, average time survived, matches, champion wins, win rate, KOs, damage and Teammates Recovered per match (with totals and bests), your last 20 results, all of it for any one mode, and each build gets the same stats so you can compare them.
 
 **Not tracked:** anything the results screen doesn't show. That includes teammates revived (the game doesn't list it per match) and your placement.
 
@@ -199,8 +229,9 @@ From those, each character gets time played, average time survived, matches, cha
 
 - Everything is saved on your PC in `%APPDATA%\My Hero Ultra Rumble Tracker\data`. You can open it from **File > Open data folder** (press **Alt** to show the menu bar).
 - A copy of your matches is saved every day, and the last 14 days are kept in the `backups` folder next to it.
-- **Save backup file** writes one file with every match, portrait and added character. **Import backup or CSV** reads it back in, on the same PC or another one, and skips matches that are already there. That's also how you move to a new PC.
+- **Save backup file** writes one file with every match, build, portrait and added character. **Import backup or CSV** reads it back in, on the same PC or another one, and skips matches that are already there. That's also how you move to a new PC.
 - **Save matches as CSV** exports a spreadsheet you can open in Excel or Google Sheets.
+- **Builds** are saved in `builds.json` next to your matches. The backup file includes them, and the CSV has build and costume columns.
 - **Clear all data** deletes your matches but keeps your portraits and added characters. You get a few seconds to undo it.
 - **Portraits:** every character starts with a picture. Click a character's picture on their page to swap in your own, remove it, or go back to the original.
 - **Missing a character?** New characters and battle styles can be added from the character picker.
@@ -208,7 +239,7 @@ From those, each character gets time played, average time survived, matches, cha
 ## Fair play and privacy
 
 - The tracker never touches the game: no memory reading, no game files, no network traffic, no overlay or injection.
-- It only reads your results screen, and only while the tracker is open. With F12, that's screenshots you take yourself, from My Hero Ultra Rumble's screenshot folder (or a folder you choose). With auto-detect on, it looks at the game's window once a second (a few times a second for the moment it's reading the results screen), the same way screen sharing works. Those pictures stay in memory for a moment and are never saved.
+- It only reads your results screen and the character select screen, and only while the tracker is open. With F12, that's screenshots you take yourself, from My Hero Ultra Rumble's screenshot folder (or a folder you choose). With auto-detect on, it looks at the game's window once a second (a few times a second for the moment it's reading the results screen), the same way screen sharing works. Those pictures stay in memory for a moment and are never saved.
 - Nothing is uploaded. No account, no ads, no tracking. It works with the internet off.
 - The only time it goes online is to check GitHub for a new version of the tracker (a few seconds after it opens, then every 6 hours) and download it. That only downloads; nothing about you or your matches is sent. Turn it off with **File > Update automatically**.
 - It doesn't give you any information during a match. It only records what the results screen already showed you.
@@ -294,6 +325,7 @@ You only need this if you want to change the code. To just use the app, download
 - Code: [MIT License](LICENSE).
 - Fonts: Bangers, Barlow and Lilita One, under the SIL Open Font License.
 - Text reading: Tesseract.js (Apache 2.0).
+- Special tuning names and icons: from [UltraRumble.com](https://ultrarumble.com), the unofficial My Hero Ultra Rumble database (the icons are the game's own), all in one file, `app/specials.js`. Thanks to Kruel for the tool that collects them.
 - MY HERO ULTRA RUMBLE and its characters belong to their owners (Bandai Namco, Byking, and the creators of My Hero Academia). This project isn't affiliated with or endorsed by them. The built-in portraits are cropped from the game and all live in one file, `app/portraits.js`; they'll be removed if the rights holders ask.
 
 Found a bug or have an idea? [Open an issue](../../issues), and attach a screenshot if it's about reading the results screen.
