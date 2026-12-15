@@ -156,7 +156,9 @@
     const L = tally(pairs.map(p => p.L).filter(v => v != null))[0] ?? null;
     const Ds = tally(pairs.filter(p => p.P != null && okDmg(Math.ceil(p.P / 1.5), p.P)).map(p => Math.ceil(p.P / 1.5)));
     const D = Ds.find(d => L == null || (d > L && inside(L, d)));
-    if (D != null) return { v: D, ok: true, fixed: true };
+    // (1.5.1) Worked out from the points: confirmed only when at least two of the damage digits were
+    // read and fit inside it (confetti over the rest). Otherwise it's only a guess from the points.
+    if (D != null) return { v: D, ok: L != null && String(L).length >= 2, fixed: true };
     return { v: L, ok: false };
   }
 
@@ -177,6 +179,13 @@
   const NEARKEY = { kos: 'kosNear', survived: 'survNear', recovered: 'recNear' };
   function confirmRow(r, field, texts) {
     const want = POINTS[field](r[field]);
+    if (field === 'survived' && r.survFromPts) {
+      for (const t of texts) {
+        const p = parse({ battle: t || '', support: '', title: '' });
+        if (p.survived === r.survived && !p.survFromPts) { r.survOk = true; r.survFromPts = false; r.check = r.check.filter(k => k !== 'surv'); return true }
+      }
+      return false;
+    }
     for (const t of texts) {
       const n = nums((t || '').replace(/[‘’'`"“”]/g, '')), last = n.length ? n[n.length - 1] : null;
       if (last === want) { r[OKKEY[field]] = true; return true }
@@ -226,9 +235,14 @@
         m = l.match(/surv\w*\s*f?or\s*(\d{1,2})\s*m\D{0,3}(\d{1,2})/i);
         const P = pts != null && pts % 3 === 0 && pts >= 30 ? pts / 3 : null;
         let v = m && Number(m[2]) < 60 ? Number(m[1]) * 60 + Number(m[2]) : null;
+        // (1.5.1) The time words couldn't be read: the points alone give a guess (a misread 2,859 as
+        // 8,859 once gave 49:13), so it's never confirmed by itself.
+        const fromPts = v == null && P != null;
         // (points just one digit off the time read: the points font, not confetti, so keep the time)
         if (v == null || (P != null && P !== v && P > v && !oneOff(v * 3, pts) && inside(Math.floor(v / 60), Math.floor(P / 60)))) { r.survFixed = v !== P; v = P }
-        r.survived = v; r.survOk = P != null && v === P; r.survNear = !r.survOk && v != null && close(v * 3, pts, lastTok(l)); r.survLine = bi; r.found++; continue;
+        r.survived = v; r.survFromPts = fromPts; r.survOk = P != null && v === P && !fromPts; r.survNear = !fromPts && !r.survOk && v != null && close(v * 3, pts, lastTok(l)); r.survLine = bi; r.found++;
+        if (fromPts) r.check.push('surv');
+        continue;
       }
     }
 

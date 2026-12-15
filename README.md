@@ -17,6 +17,7 @@ Turn on <b>auto-detect</b> and it logs your matches by itself, or press <b>F12</
 
 ## Contents
 
+- [What's new in 1.5.1](#whats-new-in-151)
 - [What's new in 1.5.0](#whats-new-in-150)
 - [What's new in 1.4.2](#whats-new-in-142)
 - [What's new in 1.4.1](#whats-new-in-141)
@@ -36,6 +37,11 @@ Turn on <b>auto-detect</b> and it logs your matches by itself, or press <b>F12</
 - [How it was made](#how-it-was-made)
 - [Building it yourself](#building-it-yourself)
 - [Credits and license](#credits-and-license)
+
+## What's new in 1.5.1
+
+- **Catches quick character picks:** while you're on the game's character select screen, auto-detect now looks twice a second instead of once, so picking and confirming a character quickly isn't missed. Everywhere else it still looks once a second, and nothing changes during your matches.
+- **No more wrong match times from a misread number:** each stat's number has to be read *and* match its points before auto-detect saves a match by itself. Before, if the "Survived for" time couldn't be read, the tracker trusted the points alone, so a misread point number could save a wrong time (a 15:53 match once came out as 49:13). Now a number worked out only from the points goes to the to-check list for you to confirm. Damage follows the same rule. Normal matches save just as fast as before.
 
 ## What's new in 1.5.0
 
@@ -201,10 +207,10 @@ There's no chatbot or online service involved. Everything happens on your PC:
 
 ### How auto-detect works (beta)
 
-1. **It looks at the game window once a second** (a few times a second for the moment it's reading the results screen), the same way Discord screen sharing does. It doesn't take screenshots: each picture stays in memory for a moment and is never saved.
+1. **It looks at the game window once a second** (twice a second while you're on the character select screen, and a few times a second for the moment it's reading the results screen), the same way Discord screen sharing does. It doesn't take screenshots: each picture stays in memory for a moment and is never saved.
 2. **It checks 8 color spots** that only the results screen's Rating tab has: the BATTLE and SUPPORT panels and headers, the Rating tab and the yellow background. That takes about a thousandth of a second. In testing, the whole tracker used well under 1% of the CPU.
 3. **When it finds the results screen,** it waits for the rows to finish sliding in, then reads it the same way as a screenshot (above), taking a fresh look twice a second until it's sure.
-4. **It only saves by itself when it's sure.** Every number has to match its points: damage × 1.5, KOs × 1000, seconds × 3, and Teammates Recovered equal to its points. After a win, confetti can hide some of those, so it keeps looking at just those rows twice a second, for up to 15 seconds, until each one has been seen clearly. The big points numbers sometimes read one digit off (a 7 as a 1) or with a digit or two that can't be made out, so a stat that reads the same on several looks with points that close counts as sure too. Anything it can't confirm goes to the to-check list instead, filled in with the number most of its looks agreed on.
+4. **It only saves by itself when it's sure.** Every number has to match its points: damage × 1.5, KOs × 1000, seconds × 3, and Teammates Recovered equal to its points. After a win, confetti can hide some of those, so it keeps looking at just those rows twice a second, for up to 15 seconds, until each one has been seen clearly. The big points numbers sometimes read one digit off (a 7 as a 1) or with a digit or two that can't be made out, so a stat that reads the same on several looks with points that close counts as sure too. A number it could only work out from the points, because the number itself couldn't be read, is never sure on its own (since 1.5.1). Anything it can't confirm goes to the to-check list instead, filled in with the number most of its looks agreed on.
 5. **It reads each match once.** It doesn't look for new results until the results screen has been gone for a few seconds, and it skips results that match a match you already have.
 6. **It also watches for the character select screen.** When the panel with the role, battle style and name is showing, it reads it (only when it changes, so browsing costs a quick read per character). The panel's color gives the role, and the name and battle style have to match a character in the tracker's list. When you're back in the lobby, it finds your player card by its Change Character button (solo, duos and team lobbies each put it somewhere else, and it turns grey while your team is readied up) and reads it: if the card's battle style and color match the last character you looked at, you picked them; if they still match the one you had, you pressed Close. Character select always opens on the character you have, so each time you open it, the tracker re-checks.
 7. **It also picks up your build** (1.5.0). On the character select screen, the Equipped box shows the special tunings of whoever you're looking at. The tracker reads both names and compares both icons with the 68 special tuning icons, because long names scroll out of view and each icon swaps with a character's face every second or so. A special tuning counts once two looks in a row agree, and then the pair becomes that character's current build.
@@ -239,7 +245,7 @@ From those, each character gets time played, average time survived, matches, cha
 ## Fair play and privacy
 
 - The tracker never touches the game: no memory reading, no game files, no network traffic, no overlay or injection.
-- It only reads your results screen and the character select screen, and only while the tracker is open. With F12, that's screenshots you take yourself, from My Hero Ultra Rumble's screenshot folder (or a folder you choose). With auto-detect on, it looks at the game's window once a second (a few times a second for the moment it's reading the results screen), the same way screen sharing works. Those pictures stay in memory for a moment and are never saved.
+- It only reads your results screen and the character select screen, and only while the tracker is open. With F12, that's screenshots you take yourself, from My Hero Ultra Rumble's screenshot folder (or a folder you choose). With auto-detect on, it looks at the game's window once a second (twice a second on the character select screen, and a few times a second for the moment it's reading the results screen), the same way screen sharing works. Those pictures stay in memory for a moment and are never saved.
 - Nothing is uploaded. No account, no ads, no tracking. It works with the internet off.
 - The only time it goes online is to check GitHub for a new version of the tracker (a few seconds after it opens, then every 6 hours) and download it. That only downloads; nothing about you or your matches is sent. Turn it off with **File > Update automatically**.
 - It doesn't give you any information during a match. It only records what the results screen already showed you.

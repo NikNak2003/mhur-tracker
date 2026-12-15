@@ -811,7 +811,7 @@ async function readShots(){
         check=['kos','damage','recovered','survived'].filter(f=>used[f]!=null&&sureOf(f)==null).map(f=>({kos:'KOs',damage:'damage',recovered:'Teammates recovered',survived:'match time'}[f]));
       }else{
         for(const n of new Set(res.flatMap(r=>r.notes)))bits.push(n);
-        check=[...new Set(res.flatMap(r=>r.check))].map(k=>({kos:'KOs',dmg:'damage',rec:'Teammates recovered'}[k]));
+        check=[...new Set(res.flatMap(r=>r.check))].map(k=>({kos:'KOs',dmg:'damage',rec:'Teammates recovered',surv:'match time'}[k])).filter(Boolean);
       }
       if(check.length)bits.push('Double-check '+(check.length>1?check.slice(0,-1).join(', ')+' and '+check[check.length-1]:check[0])+': the screenshot was hard to read there.');
       if(zeroed.length)bits.push('No '+zeroed.map(k=>({kos:'K.O.',recovered:'Teammates Recovered'}[k])).join(' or ')+' row on your results, so '+(zeroed.length>1?'both are':"it's")+' set to 0.');
@@ -1403,7 +1403,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function detHtml(){
   let h='<div class="detBox"><span class="fl" style="margin:0">Auto-detect results <span class="beta">Beta</span></span>';
   if(!auto.detect){
-    h+=`<p class="sm mute">No key to press: the tracker watches the game window and reads the Rating tab by itself when the results screen shows up. It looks at the game window once a second while the tracker is open (a few times a second for the moment it's reading the results screen), keeps pictures in memory only, and never saves or uploads them.</p>
+    h+=`<p class="sm mute">No key to press: the tracker watches the game window and reads the Rating tab by itself when the results screen shows up. It looks at the game window once a second while the tracker is open (twice a second on the character select screen, and a few times a second for the moment it's reading the results screen), keeps pictures in memory only, and never saves or uploads them.</p>
       <div class="row"><button class="btn" type="button" data-a="detOn">Try auto-detect</button></div>`;
   }else{
     h+='<p class="sm" id="detLine"></p><p class="sm mute" id="detCpu"></p>';
@@ -1428,7 +1428,7 @@ function detLine(){
   const c=$('#detCpu');if(c)c.textContent=det.cpu==null?'':`Tracker CPU use: ${det.cpu<0.1?'under 0.1':det.cpu.toFixed(1)}% of your PC right now (all of the tracker, updated every 2 seconds).`;
 }
 function detStopStream(){
-  clearInterval(det.timer);det.timer=null;fastOff();
+  clearTimeout(det.timer);det.timer=null;det.loop++;det.pickFast=false;fastOff();
   try{det.stream?.getTracks().forEach(t=>t.stop())}catch(e){}
   if(det.video){det.video.srcObject=null;det.video=null}
   det.stream=null;det.cap=null;det.src=null;det.hits=0;det.blank=0;
@@ -1457,8 +1457,24 @@ async function detFind(){
   if('ImageCapture' in window)try{det.cap=new ImageCapture(track)}catch(e){det.cap=null}
   const v=document.createElement('video');v.muted=true;v.playsInline=true;v.srcObject=det.stream;v.play().catch(()=>{});det.video=v;
   det.src=s;det.phase='watching';det.hits=0;det.msg='';
-  det.timer=setInterval(detTick,1000);
+  detLoop();
   renderAuto();
+}
+// Looks at the game once a second, or twice a second while the character select screen is up
+// (1.5.1), so a character picked and confirmed quickly isn't missed.
+const PICKLOOK=500,PICKFOR=4000;
+det.loop=0;
+function detLoop(){
+  clearTimeout(det.timer);const gen=++det.loop;
+  const run=async()=>{
+    if(gen!==det.loop||!det.stream)return;
+    const t0=Date.now();
+    try{await detTick()}catch(e){console.warn('[detect]',e)}
+    if(gen!==det.loop||!det.stream)return;
+    const gap=(det.pickFast?PICKLOOK:1000)-(Date.now()-t0);
+    det.timer=setTimeout(run,Math.max(40,gap));
+  };
+  det.timer=setTimeout(run,1000);
 }
 async function grab(){
   if(det.cap){try{return await det.cap.grabFrame()}catch(e){}}
@@ -1468,15 +1484,18 @@ async function grab(){
 async function detTick(){
   if(det.busy||!det.stream)return;det.busy=true;
   try{
-    const b=await grab();if(!b)return;
+    const b=det.pickFast?await grabLook():await grab();if(!b)return;
     const r=MHURReader.isResults(b);
     if(!r.hit&&(auto.pickChar!==false||(bOn()&&auto.pickBuild!==false)))await pickTick(b).catch(e=>console.warn('[pick]',e));
     b.close?.();
+    // Back to once a second a few seconds after the character select screen is gone.
+    if(det.pickFast&&Date.now()>det.pickUntil){det.pickFast=false;if(det.phase!=='reading')fastOff()}
     det.blank=r.blank?det.blank+1:0;
     if(det.phase==='watching'){if(r.hit){if(++det.hits>=1)await detRead()}else det.hits=0}
     // Only look for a new results screen after this one has been gone for 4 seconds in a row,
-    // so staying on it (or a quick look at Missions) never counts as a new match.
-    else if(det.phase==='cooldown'){if(r.hit)det.miss=0;else if(++det.miss>=4){det.phase='watching';det.hits=0}}
+    // so staying on it (or a quick look at Missions) never counts as a new match. (Timed, since looks can
+    // come twice a second around character select.)
+    else if(det.phase==='cooldown'){const now=Date.now();if(r.hit)det.missAt=0;else if(!det.missAt)det.missAt=now;else if(now-det.missAt>=3000){det.phase='watching';det.hits=0}}
   }finally{det.busy=false;detLine()}
 }
 /* ---------- picking your character from the game ----------
@@ -1496,6 +1515,8 @@ async function pickTick(b){
   if(!sc)return;
   const prev=pk.lastKind;pk.lastKind=sc.kind;pk.seen=now;
   if(sc.kind==='select'){
+    // Twice a second while you're on character select (and a few seconds after), so a quick pick isn't missed.
+    det.pickUntil=now+PICKFOR;if(!det.pickFast){det.pickFast=true;fastOn()}
     // Every visit to the select screen starts fresh: it opens on who you have now. A visit is
     // new after the lobby, or after the select screen has been gone a few seconds (in case the
     // lobby went by unseen).
@@ -1550,7 +1571,7 @@ async function pkLobby(j){
   if(!s.open)return;
   const fits=id=>{const c=byId(id);if(!c)return false;if(j.role&&c.role&&j.role!==c.role)return false;return MHURReader.lobbyFits(t,c.alt)};
   const cf=fits(s.cand),ff=s.first&&s.first!==s.cand?fits(s.first):false;
-  if(cf===null||ff===null){if(++s.lobbyTries<4)return}  // couldn't read the card yet; try the next second
+  if(cf===null||ff===null){if(++s.lobbyTries<8)return}  // couldn't read the card yet; try the next look (about 4 seconds in all)
   s.open=false;
   const id=cf?s.cand:ff?s.first:null;
   if(id)autoPick(id);
@@ -1577,7 +1598,7 @@ function eqLoadRefs(){
 async function eqLook(b,sc){
   if(!eqRefs){eqLoadRefs();return}
   if(MHURReader.sigDiff(sc.sig,eq.sig)>=6){eq.sig=sc.sig;eq.gen++;eq.v=[[],[]];eq.looks=0;eq.done=false}
-  if(eq.done||eq.busy||eq.looks>=15||!MHURReader.equipped(b))return;
+  if(eq.done||eq.busy||eq.looks>=30||!MHURReader.equipped(b))return;
   eq.looks++;eq.busy=true;
   const icons=[0,1].map(i=>MHURReader.matchIcon(b,i,eqRefs));
   pkQueue({kind:'eq',gen:eq.gen,icons,pngs:await MHURReader.eqPngs(b)});
@@ -1658,8 +1679,8 @@ async function toFile(b,i){
   const blob=await new Promise(r=>c.toBlob(r,'image/png'));return blob?new File([blob],`results-${i}.png`,{type:'image/png'}):null;
 }
 async function detRead(){
-  det.phase='reading';detLine();
-  if(Date.now()-lastF12<90000){det.phase='cooldown';det.miss=0;return} // an F12 screenshot already sent this match
+  det.phase='reading';det.pickFast=false;detLine();
+  if(Date.now()-lastF12<90000){det.phase='cooldown';det.missAt=0;return} // an F12 screenshot already sent this match
   // Start with the first picture where the rows have stopped moving: every check spot matches,
   // or a second has passed (confetti can keep a spot covered). Brief misses are waited out.
   const t0=Date.now();
@@ -1674,7 +1695,7 @@ async function detRead(){
     await sleep(200);
   }
   if(!b){fastOff();det.phase='watching';det.hits=0;return}
-  det.phase='cooldown';det.miss=0;
+  det.phase='cooldown';det.missAt=0;
   lastDet=Date.now();
   // A match form is open (maybe one you're checking): keep two pictures and read them once it's closed.
   if(!$('#logOv').hidden){
