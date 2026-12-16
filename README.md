@@ -8,7 +8,7 @@ Turn on <b>auto-detect</b> and it logs your matches by itself, or press <b>F12</
 </p>
 
 <p align="center">
-<a href="../../releases/latest"><b>⬇ Download for Windows</b></a> · Free · No account · Works offline · Unofficial fan tool
+<a href="../../releases/latest"><b>⬇ Download for Windows</b></a> · <a href="https://discord.gg/9FhGVJVMa"><b>Join the Discord</b></a> · Free · No account · Works offline · Unofficial fan tool
 </p>
 
 ![The Tracker tab](docs/tracker.png)
@@ -293,6 +293,9 @@ Fix it before you click Save, or use **Edit** on the match later. If it happens 
 
 **My antivirus flagged the installer.**
 New apps that aren't code-signed sometimes get flagged. All the code is in this repo if you want to check it, or build it yourself (see below).
+
+**Still stuck?**
+Ask in the [MHUR Tracker Discord](https://discord.gg/9FhGVJVMa) (#bug-reports), or open an issue here.
 
 ## How it was made
 
