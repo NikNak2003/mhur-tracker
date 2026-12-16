@@ -1346,9 +1346,6 @@ let auto={on:false,src:'steam',dir:'',detect:false,detWin:''},dirEdit=false,watc
 try{auto={...auto,...JSON.parse(localStorage.getItem(AUTOK)||'{}')}}catch(e){}
 if(!['steam','windows','folder'].includes(auto.src))auto.src='steam';
 const saveAuto=()=>{try{localStorage.setItem(AUTOK,JSON.stringify(auto))}catch(e){}};
-// The game picture's colour change (HDR, brightness, filters), learned from the results screen; kept so
-// character select can be read right from the start next time.
-MHURReader.learnShift(auto.shift||null);MHURReader.onShift=f=>{auto.shift=f;saveAuto()};
 const shotKeys=()=>auto.src==='steam'?'<kbd>F12</kbd>':auto.src==='windows'?'<kbd>Win</kbd>+<kbd>Print Screen</kbd>':'your screenshot key';
 async function startWatch(){
   autoMsg='';

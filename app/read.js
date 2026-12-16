@@ -420,35 +420,13 @@
     // blank: every spot is near black, as when Windows can't see a full-screen game
     const blank = meds.reduce((t, c) => t + c[0] + c[1] + c[2], 0) / (SPOTS.length * 3) < 8;
     // full: every spot matches, so the panels have finished sliding and scrolling into place
-    if (score >= 6 || blank) {
-      if (score === SPOTS.length && shift) learnShift(null);   // colours back to normal (HDR turned off, say)
-      return { hit: score >= 6, full: score === SPOTS.length, score, blank };
-    }
+    if (score >= 6 || blank) return { hit: score >= 6, full: score === SPOTS.length, score, blank };
     const f = fitColors(meds), now = Date.now();
     if (!f || f.score < 7 || !shifted(f)) { held.fix = null; return { hit: false, full: false, score, blank } }
     if (!held.fix || !sameFix(held.fix, f) || now - held.at > 2500) { held.fix = f; held.since = now }
     held.at = now;
     const steady = now - held.since >= STEADY;
-    if (steady && (!shift || !sameFix(shift, held.fix))) learnShift({ s: held.fix.s, o: held.fix.o });
     return { hit: steady, full: steady && f.score === SPOTS.length, score: f.score, blank, fixed: true };
-  }
-
-  // The colour change this PC's game picture has, learned from the results screen (whose
-  // colours we know) and kept by the app between runs. Character select, the lobby card and
-  // the special tuning icons have no fixed colours to learn it from, so the same change is
-  // undone there, on just the bits of the picture they look at (unshift; nothing when the
-  // colours are normal).
-  let shift = null, lut = null;
-  function learnShift(f) {
-    shift = f && f.s && f.o ? { s: f.s.map(Number), o: f.o.map(Number) } : null;
-    lut = shift ? [0, 1, 2].map(c => { const t = new Uint8ClampedArray(256); for (let v = 0; v < 256; v++) t[v] = Math.round(fixPx(shift, v, c)); return t }) : null;
-    if (api.onShift) try { api.onShift(shift) } catch (e) {}
-  }
-  function unshift(d) {
-    if (!lut) return d;
-    const [R, G, B] = lut;
-    for (let i = 0; i < d.length; i += 4) { d[i] = R[d[i]]; d[i + 1] = G[d[i + 1]]; d[i + 2] = B[d[i + 2]] }
-    return d;
   }
 
   // The colour change to undo before reading a picture, or null when it looks as usual.
@@ -499,7 +477,7 @@
     if (scratch.width < w) scratch.width = w; if (scratch.height < h) scratch.height = h;
     const x = scratch.getContext('2d', { willReadFrequently: true });
     x.drawImage(src, A.ox + x0 * A.s, A.oy + y0 * A.s, (x1 - x0) * A.s, (y1 - y0) * A.s, 0, 0, w, h);
-    return unshift(x.getImageData(0, 0, w, h).data);
+    return x.getImageData(0, 0, w, h).data;
   }
   function stats(d, th = 170) {
     const ch = [[], [], []]; let white = 0, n = 0;
@@ -599,7 +577,7 @@
     const x = c.getContext('2d', { willReadFrequently: true });
     x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
     x.drawImage(src, A.ox + x0 * A.s, A.oy + y0 * A.s, (x1 - x0) * A.s, (y1 - y0) * A.s, 0, 0, w, h);
-    const id = x.getImageData(0, 0, w, h), d = unshift(id.data), n = d.length / 4, g = new Uint8Array(n);
+    const id = x.getImageData(0, 0, w, h), d = id.data, n = d.length / 4, g = new Uint8Array(n);
     for (let i = 0; i < n; i++) g[i] = whiteOnly ? Math.min(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) : (d[i * 4] * 299 + d[i * 4 + 1] * 587 + d[i * 4 + 2] * 114) / 1000;
     let t = 190, light = true;
     if (!whiteOnly) {   // Otsu's threshold
@@ -760,7 +738,6 @@
     if (!refs || !refs.length) return null;
     const A = area(src.width, src.height), [cx, cy] = EQ.icon[slot];
     const p = pixels(src, A.ox + (cx - IR) * A.s, A.oy + (cy - IR) * A.s, 2 * IR * A.s, 2 * IR * A.s, 2 * IR, 2 * IR);
-    unshift(p.d);
     // One look where it sits when it isn't swapping: a face is far from every icon, and the right
     // icon is among the closest few, so only those get the closer search.
     const quick = vecOf(p, IR - 30, IR - 30, 60), near = refs.map(r => [r, vecDist(quick, r.vec)]).sort((a, b) => a[1] - b[1]);
@@ -790,7 +767,7 @@
     return best && !tie ? { id: best.id } : null;
   }
 
-  const api = { colorFix, learnShift, colorShift: () => shift, tooBig, LIMIT, fillZeros, prep, parse, modeOf, rowLooks, rowPng, recheckDamage, confirmRow, damageLine, area, REF, isResults,
+  const api = { colorFix, tooBig, LIMIT, fillZeros, prep, parse, modeOf, rowLooks, rowPng, recheckDamage, confirmRow, damageLine, area, REF, isResults,
     charScreen, charPngs, matchChar, lobbyFits, roleOf, sigDiff, CHAR, EQ, equipped, eqPngs, iconRef, matchIcon, matchSpecial };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MHURReader = api;
