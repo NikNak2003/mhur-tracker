@@ -59,7 +59,9 @@
     x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
     x.fillStyle = '#fff'; x.fillRect(0, 0, w, h);
     x.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
-    const id = x.getImageData(0, 0, w, h); let n = mask(id, dark); if (edges) n -= clearEdges(id); x.putImageData(id, 0, 0);
+    const id = x.getImageData(0, 0, w, h), f = colorFix(img);
+    if (f) { const d = id.data; for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) d[i + c] = fixPx(f, d[i + c], c) }
+    let n = mask(id, dark); if (edges) n -= clearEdges(id); x.putImageData(id, 0, 0);
     return { c, n };
   }
 
@@ -168,13 +170,20 @@
     r.damage = d.v; r.dmgOk = !!d.ok; r.dmgFixed = !!d.fixed;
     r.dmgNear = !d.ok && d.v != null && pairs.some(p => p && p.L === d.v && close(Math.floor(d.v * 1.5), p.P, p.R));
     r.notes = r.notes.filter(n => n !== CONFETTI); r.check = r.check.filter(k => k !== 'dmg');
+    if (tooBig('damage', d.v)) { r.dmgOk = false; r.dmgNear = false }
     if (d.fixed) r.notes.push(CONFETTI);
-    if (d.v != null && !d.ok && pairs.some(p => p.P != null)) r.check.push('dmg');
+    if (d.v != null && (!d.ok || tooBig('damage', d.v)) && (pairs.some(p => p.P != null) || tooBig('damage', d.v))) r.check.push('dmg');
   }
   // A second look at the damage row: texts from rowLooks()
   // A second look at one row (several ways), to confirm a number whose points
   // confetti hid: the last number on the row is the points.
   const POINTS = { kos: v => v * 1000, survived: v => v * 3, recovered: v => v };
+  // (1.5.2) More than this in one match is a misread, never saved by itself (a glued "2386.2386" once
+  // saved 23,862,386 Teammates Recovered). Nick's real highs: 16,314 damage, 9,855 recovered.
+  const LIMIT = { kos: 40, damage: 50000, recovered: 30000 };
+  const tooBig = (f, v) => v != null && LIMIT[f] != null && v > LIMIT[f];
+  // "23862386": a number and its points read as one (the dot or comma between them joined them)
+  function glued(n) { const t = String(n); return t.length >= 6 && t.length % 2 === 0 && t.slice(0, t.length / 2) === t.slice(t.length / 2) ? Number(t.slice(0, t.length / 2)) : null }
   const OKKEY = { kos: 'kosOk', survived: 'survOk', recovered: 'recOk' };
   const NEARKEY = { kos: 'kosNear', survived: 'survNear', recovered: 'recNear' };
   function confirmRow(r, field, texts) {
@@ -186,8 +195,11 @@
       }
       return false;
     }
+    if (tooBig(field === 'survived' ? null : field, r[field])) return false;
     for (const t of texts) {
       const n = nums((t || '').replace(/[‘’'`"“”]/g, '')), last = n.length ? n[n.length - 1] : null;
+      // (1.5.2) a number glued to its own points ("2386.2386" read as 23862386) never confirms itself
+      if (field === 'recovered' && last != null && glued(last) != null) continue;
       if (last === want) { r[OKKEY[field]] = true; return true }
       if (close(want, last, lastTok((t || '').replace(/[‘’'`"“”]/g, '')))) r[NEARKEY[field]] = true;
     }
@@ -253,17 +265,32 @@
       // "Teammates Recovered: 812" (confetti can eat letters: "Teammat fFec vered: 132")
       const m = l.match(/(?:re\s*c\w*|\w*ver\w*)\s*[.:;,]?\s*(?=\d)/i);
       if (!m || !/tea|mat/i.test(l.slice(0, m.index + 3))) continue;
-      const ns = nums(l.slice(m.index + m[0].length));
+      const rest = l.slice(m.index + m[0].length);
+      // (1.5.2) From 1,000 up the number gets a comma and runs straight into its points on screen:
+      // "Teammates Recovered: 2,0082008" is 2,008 and the points 2008. The points never have a comma,
+      // so the three digits after the last comma end the number and the rest is the points.
+      const tm = rest.replace(/\s+/g, '').match(/^(\d{1,3}(?:[,.]\d{3})+)(\d{3,6})(?!\d)/);
+      const ns = tm ? [num(tm[1]), num(tm[2])] : nums(rest);
       if (!ns.length) continue;
       let L = ns[0], P = ns.length > 1 ? ns[ns.length - 1] : null;
+      if (tm) r.recSplit = true;
+      // (1.5.2) "2386.2386" read as one number: split it, but never trust it on its own
+      const gL = glued(L), gP = P != null ? glued(P) : null;
+      if (gL != null && (P == null || P === L)) { L = gL; P = null; r.recGlued = true }
+      else if (gP != null && gP === L) { P = null; r.recGlued = true }
+      if (r.recGlued) r.check.push('rec');
       let v = L;
-      if (P != null && P > L && inside(L, P)) { v = P; r.recFixed = true; r.notes.push('Confetti covered part of the Teammates Recovered number, so it was taken from the points.') }
+      // (1.5.2) confetti hides a digit or two, so the points are at most two digits longer than what was read
+      if (P != null && P > L && inside(L, P) && String(P).length - String(L).length <= 2) { v = P; r.recFixed = true; r.notes.push('Confetti covered part of the Teammates Recovered number, so it was taken from the points.') }
       r.recovered = v; r.recOk = P != null && v === P; r.recNear = !r.recOk && close(v, P, ns.length > 1 ? lastTok(l.slice(m.index + m[0].length)) : null); r.recLine = si; r.found++; break;
     }
 
     r.battleLines = B.length; r.supportLines = S.length;
     if (r.found && r.champion == null) r.champion = false;
     if (T) r.mode = modeOf(T);
+    // (1.5.2) a number too big for one match is never sure
+    for (const [f, ok, near, ck] of [['kos', 'kosOk', 'kosNear', 'kos'], ['damage', 'dmgOk', 'dmgNear', 'dmg'], ['recovered', 'recOk', 'recNear', 'rec']])
+      if (tooBig(f, r[f])) { r[ok] = false; r[near] = false; if (!r.check.includes(ck)) r.check.push(ck) }
     return r;
   }
 
@@ -319,9 +346,8 @@
     [90, 180, 120, 160, [68, 59, 7]], [700, 850, 20, 60, [255, 215, 3]]
   ];
   let small = null;
-  function isResults(src, w, h) {
-    w = w || src.width; h = h || src.height;
-    if (!w || !h) return { hit: false, score: 0 };
+  // The middle colour of each spot, from a 480-wide copy of the picture.
+  function spotColors(src, w, h) {
     const A = area(w, h), t = 0.25 / A.s;
     const cw = Math.max(1, Math.round(w * t)), ch = Math.max(1, Math.round(h * t));
     if (!small) small = document.createElement('canvas');
@@ -329,20 +355,114 @@
     const x = small.getContext('2d', { willReadFrequently: true });
     x.drawImage(src, 0, 0, cw, ch);
     const ox = A.ox * t, oy = A.oy * t;
-    let score = 0, bright = 0;
-    for (const [x0, x1, y0, y1, want] of SPOTS) {
+    return SPOTS.map(([x0, x1, y0, y1]) => {
       const sx = Math.round(ox + x0 * .25), sy = Math.round(oy + y0 * .25);
       const sw = Math.max(1, Math.round((x1 - x0) * .25)), sh = Math.max(1, Math.round((y1 - y0) * .25));
       const d = x.getImageData(sx, sy, sw, sh).data, ch3 = [[], [], []];
       for (let i = 0; i < d.length; i += 4) { ch3[0].push(d[i]); ch3[1].push(d[i + 1]); ch3[2].push(d[i + 2]) }
-      const med = ch3.map(a => { a.sort((p, q) => p - q); return a[a.length >> 1] });
-      const dist = Math.hypot(med[0] - want[0], med[1] - want[1], med[2] - want[2]);
-      if (dist <= 45) score++;
-      bright += med[0] + med[1] + med[2];
+      return ch3.map(a => { a.sort((p, q) => p - q); return a[a.length >> 1] });
+    });
+  }
+  const near = (c, want, tol) => Math.hypot(c[0] - want[0], c[1] - want[1], c[2] - want[2]) <= tol;
+  const rawScore = meds => meds.filter((c, i) => near(c, SPOTS[i][4], 45)).length;
+
+  // Some PCs show the game lighter, darker or tinted: HDR, a brightness or gamma setting,
+  // a colour filter or a mod. When the spots don't match as they are, find the colour
+  // change that best turns them into the usual colours (a stretch and a shift for each of
+  // red, green and blue, with up to two spots left out for confetti) and score them again
+  // with that change undone. Only changes a display setting could make are allowed.
+  const FIT = { smin: 0.6, smax: 2.2, ratio: 1.5, omin: -160, omax: 110, tol: 35 };
+  const DROPS = [[]];
+  for (let a = 0; a < SPOTS.length; a++) { DROPS.push([a]); for (let b = a + 1; b < SPOTS.length; b++) DROPS.push([a, b]) }
+  const fixPx = (f, v, c) => Math.min(255, Math.max(0, f.s[c] * v + f.o[c]));
+  function fitColors(meds) {
+    let best = null;
+    for (const drop of DROPS) {
+      const use = SPOTS.map((_, i) => i).filter(i => !drop.includes(i)), s = [], o = [];
+      let ok = true;
+      for (let c = 0; c < 3 && ok; c++) {
+        let mx = 0, my = 0, sxy = 0, sxx = 0;
+        for (const i of use) { mx += meds[i][c]; my += SPOTS[i][4][c] }
+        mx /= use.length; my /= use.length;
+        for (const i of use) { const dx = meds[i][c] - mx; sxy += dx * (SPOTS[i][4][c] - my); sxx += dx * dx }
+        if (sxx < 1) { ok = false; break }
+        s[c] = sxy / sxx; o[c] = my - s[c] * mx;
+        if (o[c] < FIT.omin || o[c] > FIT.omax) ok = false;
+      }
+      if (!ok || Math.min(...s) < FIT.smin || Math.max(...s) > FIT.smax || Math.max(...s) / Math.min(...s) > FIT.ratio) continue;
+      const f = { s, o };
+      let score = 0, err = 0;
+      meds.forEach((m, i) => {
+        const v = [0, 1, 2].map(c => fixPx(f, m[c], c)), want = SPOTS[i][4];
+        const d = Math.hypot(v[0] - want[0], v[1] - want[1], v[2] - want[2]);
+        if (d <= FIT.tol) { score++; err += d }
+      });
+      if (!best || score > best.score || (score === best.score && err < best.err)) best = { score, err, s, o };
     }
+    return best;
+  }
+  // Two colour changes that turn black, grey and white into nearly the same colours.
+  const sameFix = (a, b) => [0, 1, 2].every(c => [0, 128, 255].every(v => Math.abs(a.s[c] * v + a.o[c] - (b.s[c] * v + b.o[c])) <= 20));
+  // The results screen flashes, dims and zooms for a moment as it comes in, and a colour
+  // change can make some of those moments look right. So a picture that only matches with
+  // a colour change counts once that same change has held for a second (a setting doesn't
+  // move; the intro does).
+  const STEADY = 1000, held = { fix: null, since: 0, at: 0 };
+  // A best change that is really no change means the colours are normal and something
+  // (confetti, the rank stamp) is covering the spots: that's for the normal check to decide.
+  const NONE = { s: [1, 1, 1], o: [0, 0, 0] };
+  const shifted = f => !sameFix(f, NONE);
+
+  function isResults(src, w, h) {
+    w = w || src.width; h = h || src.height;
+    if (!w || !h) return { hit: false, score: 0 };
+    const meds = spotColors(src, w, h), score = rawScore(meds);
     // blank: every spot is near black, as when Windows can't see a full-screen game
+    const blank = meds.reduce((t, c) => t + c[0] + c[1] + c[2], 0) / (SPOTS.length * 3) < 8;
     // full: every spot matches, so the panels have finished sliding and scrolling into place
-    return { hit: score >= 6, full: score === SPOTS.length, score, blank: bright / (SPOTS.length * 3) < 8 };
+    if (score >= 6 || blank) {
+      if (score === SPOTS.length && shift) learnShift(null);   // colours back to normal (HDR turned off, say)
+      return { hit: score >= 6, full: score === SPOTS.length, score, blank };
+    }
+    const f = fitColors(meds), now = Date.now();
+    if (!f || f.score < 7 || !shifted(f)) { held.fix = null; return { hit: false, full: false, score, blank } }
+    if (!held.fix || !sameFix(held.fix, f) || now - held.at > 2500) { held.fix = f; held.since = now }
+    held.at = now;
+    const steady = now - held.since >= STEADY;
+    if (steady && (!shift || !sameFix(shift, held.fix))) learnShift({ s: held.fix.s, o: held.fix.o });
+    return { hit: steady, full: steady && f.score === SPOTS.length, score: f.score, blank, fixed: true };
+  }
+
+  // The colour change this PC's game picture has, learned from the results screen (whose
+  // colours we know) and kept by the app between runs. Character select, the lobby card and
+  // the special tuning icons have no fixed colours to learn it from, so the same change is
+  // undone there, on just the bits of the picture they look at (unshift; nothing when the
+  // colours are normal).
+  let shift = null, lut = null;
+  function learnShift(f) {
+    shift = f && f.s && f.o ? { s: f.s.map(Number), o: f.o.map(Number) } : null;
+    lut = shift ? [0, 1, 2].map(c => { const t = new Uint8ClampedArray(256); for (let v = 0; v < 256; v++) t[v] = Math.round(fixPx(shift, v, c)); return t }) : null;
+    if (api.onShift) try { api.onShift(shift) } catch (e) {}
+  }
+  function unshift(d) {
+    if (!lut) return d;
+    const [R, G, B] = lut;
+    for (let i = 0; i < d.length; i += 4) { d[i] = R[d[i]]; d[i + 1] = G[d[i + 1]]; d[i + 2] = B[d[i + 2]] }
+    return d;
+  }
+
+  // The colour change to undo before reading a picture, or null when it looks as usual.
+  const fixes = new WeakMap();
+  function colorFix(img) {
+    if (fixes.has(img)) return fixes.get(img);
+    const w = img.width, h = img.height;
+    let f = null;
+    if (w && h) {
+      const meds = spotColors(img, w, h);
+      if (rawScore(meds) < 6) { const b = fitColors(meds); if (b && b.score >= 6 && shifted(b)) f = { s: b.s, o: b.o } }
+    }
+    fixes.set(img, f);
+    return f;
   }
 
   /* ---------- character select screen and lobby card ----------
@@ -355,7 +475,10 @@
     roleBar: [1040, 1075, 846, 880],      // its colour is the role
     style: [1500, 1888, 840, 885],
     name: [950, 1700, 888, 975],
-    okBtn: [1700, 1780, 1020, 1040]       // grey when the character shown is the one you already have
+    okBtn: [1700, 1780, 1020, 1040],      // grey when the character shown is the one you already have
+    // (1.5.2) the button left of OK (Menu, or Skill Details on a character you don't own): grey together
+    // with OK while the screen opens on your current character, white on a locked character
+    menuBtn: [1290, 1560, 1010, 1016]
   };
   // Your player card in the lobby is the one with the white "Change Character" button. Solo,
   // duos and team lobbies put it in different places, but the card is laid out the same around
@@ -376,7 +499,7 @@
     if (scratch.width < w) scratch.width = w; if (scratch.height < h) scratch.height = h;
     const x = scratch.getContext('2d', { willReadFrequently: true });
     x.drawImage(src, A.ox + x0 * A.s, A.oy + y0 * A.s, (x1 - x0) * A.s, (y1 - y0) * A.s, 0, 0, w, h);
-    return x.getImageData(0, 0, w, h).data;
+    return unshift(x.getImageData(0, 0, w, h).data);
   }
   function stats(d, th = 170) {
     const ch = [[], [], []]; let white = 0, n = 0;
@@ -456,8 +579,11 @@
     if (lab >= 0.06 && lab <= 0.24) {
       const role = roleOf(stats(box(src, A, CHAR.roleBar)).med);
       if (role) {
-        const ok = stats(box(src, A, CHAR.okBtn)).med, okGrey = Math.max(...ok) < 185 && Math.max(...ok) - Math.min(...ok) < 30;
-        return { kind: 'select', role, okGrey, sig: [...sig(src, A, CHAR.name), ...sig(src, A, CHAR.style)] };
+        const grey = c => Math.max(...c) < 185 && Math.max(...c) - Math.min(...c) < 30;
+        const okG = grey(stats(box(src, A, CHAR.okBtn)).med), menuG = grey(stats(box(src, A, CHAR.menuBtn)).med);
+        // A locked character (not owned) has a grey OK too, but a white Skill Details button next to it.
+        const okGrey = okG && menuG, locked = okG && !menuG;
+        return { kind: 'select', role, okGrey, locked, sig: [...sig(src, A, CHAR.name), ...sig(src, A, CHAR.style)] };
       }
     }
     const at = findCard(src, A);
@@ -473,7 +599,7 @@
     const x = c.getContext('2d', { willReadFrequently: true });
     x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
     x.drawImage(src, A.ox + x0 * A.s, A.oy + y0 * A.s, (x1 - x0) * A.s, (y1 - y0) * A.s, 0, 0, w, h);
-    const id = x.getImageData(0, 0, w, h), d = id.data, n = d.length / 4, g = new Uint8Array(n);
+    const id = x.getImageData(0, 0, w, h), d = unshift(id.data), n = d.length / 4, g = new Uint8Array(n);
     for (let i = 0; i < n; i++) g[i] = whiteOnly ? Math.min(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) : (d[i * 4] * 299 + d[i * 4 + 1] * 587 + d[i * 4 + 2] * 114) / 1000;
     let t = 190, light = true;
     if (!whiteOnly) {   // Otsu's threshold
@@ -634,6 +760,7 @@
     if (!refs || !refs.length) return null;
     const A = area(src.width, src.height), [cx, cy] = EQ.icon[slot];
     const p = pixels(src, A.ox + (cx - IR) * A.s, A.oy + (cy - IR) * A.s, 2 * IR * A.s, 2 * IR * A.s, 2 * IR, 2 * IR);
+    unshift(p.d);
     // One look where it sits when it isn't swapping: a face is far from every icon, and the right
     // icon is among the closest few, so only those get the closer search.
     const quick = vecOf(p, IR - 30, IR - 30, 60), near = refs.map(r => [r, vecDist(quick, r.vec)]).sort((a, b) => a[1] - b[1]);
@@ -663,7 +790,7 @@
     return best && !tie ? { id: best.id } : null;
   }
 
-  const api = { fillZeros, prep, parse, modeOf, rowLooks, rowPng, recheckDamage, confirmRow, damageLine, area, REF, isResults,
+  const api = { colorFix, learnShift, colorShift: () => shift, tooBig, LIMIT, fillZeros, prep, parse, modeOf, rowLooks, rowPng, recheckDamage, confirmRow, damageLine, area, REF, isResults,
     charScreen, charPngs, matchChar, lobbyFits, roleOf, sigDiff, CHAR, EQ, equipped, eqPngs, iconRef, matchIcon, matchSpecial };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MHURReader = api;

@@ -708,7 +708,8 @@ async function readShots(){
     const cand={damage:new Map(),kos:new Map(),recovered:new Map(),survived:new Map()};
     const rowAt={};  // where each stat's row is on screen, from any read that lined up
     const noteOne=(f,r)=>{const v=r[f];if(v==null)return;const c=cand[f].get(v)||{n:0,ok:false,near:0,zero:false};c.n++;
-      if(r.zeroed?.includes(f)){c.ok=true;c.zero=true}else if(r[OK[f]]){if(!(f==='recovered'&&r.recFixed))c.ok=true}else if(r[NEAR[f]])c.near++;
+      // (1.5.2) a number too big for one match counts as read but can never make itself sure
+      if(MHURReader.tooBig(f,v)){}else if(r.zeroed?.includes(f)){c.ok=true;c.zero=true}else if(r[OK[f]]){if(!(f==='recovered'&&r.recFixed))c.ok=true}else if(r[NEAR[f]])c.near++;
       cand[f].set(v,c)};
     const note=r=>{
       for(const f in OK)noteOne(f,r);
@@ -807,12 +808,14 @@ async function readShots(){
       if(myD.detect){
         // Only mention numbers it actually went with, and name the ones it couldn't confirm.
         const used={};for(const f in OK)used[f]=val(f)?.v;
-        for(const n of new Set(res.flatMap(r=>Object.keys(FIX).filter(f=>r[FIX[f]]&&r[f]===used[f]).map(f=>r.notes.find(n=>n.includes(FIXNOTE[f])))).filter(Boolean)))bits.push(n);
+        for(const n of new Set(res.flatMap(r=>Object.keys(FIX).filter(f=>r[FIX[f]]&&r[f]===used[f]&&!res.some(o=>o[OK[f]]&&!o[FIX[f]]&&o[f]===used[f])).map(f=>r.notes.find(n=>n.includes(FIXNOTE[f])))).filter(Boolean)))bits.push(n);
         check=['kos','damage','recovered','survived'].filter(f=>used[f]!=null&&sureOf(f)==null).map(f=>({kos:'KOs',damage:'damage',recovered:'Teammates recovered',survived:'match time'}[f]));
       }else{
         for(const n of new Set(res.flatMap(r=>r.notes)))bits.push(n);
         check=[...new Set(res.flatMap(r=>r.check))].map(k=>({kos:'KOs',dmg:'damage',rec:'Teammates recovered',surv:'match time'}[k])).filter(Boolean);
       }
+      const big=[['kos','KOs'],['dmg','damage'],['rec','Teammates recovered']].filter(([k])=>MHURReader.tooBig({kos:'kos',dmg:'damage',rec:'recovered'}[k],D[k])).map(([,n])=>n);
+      if(big.length)bits.push('The '+big.join(' and ')+' number looks too big for one match, so it wasn\'t saved by itself.');
       if(check.length)bits.push('Double-check '+(check.length>1?check.slice(0,-1).join(', ')+' and '+check[check.length-1]:check[0])+': the screenshot was hard to read there.');
       if(zeroed.length)bits.push('No '+zeroed.map(k=>({kos:'K.O.',recovered:'Teammates Recovered'}[k])).join(' or ')+' row on your results, so '+(zeroed.length>1?'both are':"it's")+' set to 0.');
       if(missing.length)bits.push("Couldn't see "+missing.map(k=>STAT[k]).join(' or ')+'. The list may have scrolled, so type it in.');
@@ -1343,6 +1346,9 @@ let auto={on:false,src:'steam',dir:'',detect:false,detWin:''},dirEdit=false,watc
 try{auto={...auto,...JSON.parse(localStorage.getItem(AUTOK)||'{}')}}catch(e){}
 if(!['steam','windows','folder'].includes(auto.src))auto.src='steam';
 const saveAuto=()=>{try{localStorage.setItem(AUTOK,JSON.stringify(auto))}catch(e){}};
+// The game picture's colour change (HDR, brightness, filters), learned from the results screen; kept so
+// character select can be read right from the start next time.
+MHURReader.learnShift(auto.shift||null);MHURReader.onShift=f=>{auto.shift=f;saveAuto()};
 const shotKeys=()=>auto.src==='steam'?'<kbd>F12</kbd>':auto.src==='windows'?'<kbd>Win</kbd>+<kbd>Print Screen</kbd>':'your screenshot key';
 async function startWatch(){
   autoMsg='';
