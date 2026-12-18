@@ -36,7 +36,7 @@ kbd{font:600 13px Barlow,sans-serif;border:1px solid var(--line);border-bottom-w
 input[type=text],input[type=number],input[type=search],select,textarea{min-height:44px;font-size:16px;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);width:100%}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
-</head>
+<link rel="stylesheet" href="live.css"></head>
 <body>
 
 <div class="sfx" aria-hidden="true" id="sfx"></div>
@@ -86,11 +86,53 @@ main>.band:last-child{padding-bottom:clamp(28px,4vw,52px)}
     <h1>My Hero Ultra Rumble Tracker</h1>
     <p class="mute">Your per-character stats for My Hero Ultra Rumble. An unofficial fan tool: it only uses what you log or what your own results screen shows.</p>
   </div>
-  <div class="topr"><span id="saveStatus" class="sm mute">Loading your stats…</span><span id="deskBox"></span></div>
+  <div class="topr"><span id="saveStatus" class="sm mute">Loading your stats…</span><span id="deskBox"></span><a id="communitySite" href="https://mhur-tracker.rumble-stats.workers.dev/" target="_blank" rel="noopener noreferrer">Open stats website &#8599;</a></div>
 </div>
 <div class="wrap"><nav class="tabs" aria-label="Views"><a href="#tracker" data-view="home">Tracker</a><a href="#heroes" data-view="heroes">Characters</a></nav></div>
 <div class="wrap"><div id="upd" class="upd" role="status" hidden></div></div>
-</header>
+</header><section id="liveBar" class="band" aria-label="Live tracking">
+ <div class="wrap">
+  <div class="signals">
+   <div id="captureSignal"><small><i></i>Game capture</small><strong id="captureTitle" role="status">Starting</strong><span id="captureDetail"></span></div>
+   <div><small id="pickLabel">Character</small><div id="pickStatus"></div></div>
+   <div><small id="tuneLabel">Special tunings</small><div id="tuneStatus"></div></div>
+   <div><small id="shareLabel">Community</small><strong id="shareTitle">Checking</strong><span id="labStatus" role="status"></span></div>
+  </div>
+  <div class="liveActions">
+   <button id="trackToggle" class="btn pri" type="button" disabled>Start tracking</button>
+   <button id="labToggle" class="btn" type="button" disabled>Share results</button>
+   <button id="hideTray" class="btn" type="button" hidden>Hide to tray</button>
+   <label><input type="checkbox" id="funBackground"> Fun background</label>
+  </div>
+  <details class="livePrefs">
+   <summary>Tracking settings</summary>
+   <p>Shared matches include public results and, for moderators only, the in-game portrait and two tuning icons. Mods inside those crops are visible to moderators.</p>
+   <div class="liveActions" id="seasonTools" hidden>
+    <b>Season roster</b><span id="seasonNote" role="status"></span>
+    <button type="button" class="link" id="seasonRefresh">Refresh roster</button>
+   </div>
+   <div class="liveActions" id="logTools" hidden>
+    <b>Local diagnostics</b><span id="logNote" role="status"></span>
+    <button type="button" class="btn" id="showLog">Show log in folder</button>
+    <button type="button" class="link" id="clearLog">Clear log</button>
+    <span>Last 10 games &middot; 7 days max</span>
+   </div>
+   <div class="liveActions" id="desktopPrefs" hidden>
+    <label><input type="checkbox" id="startup"> Start in tray at Windows sign-in</label>
+    <label><input type="checkbox" id="background"> Keep running when I close the window</label>
+    <span role="status" id="desktopNote"></span>
+   </div>
+   <div class="liveActions">
+    <label><input type="checkbox" id="labConfidence" checked disabled> OCR confidence required</label>
+    <label><input type="checkbox" id="tempResults"> Auto screenshots (temporary Rating frames)</label>
+    <span id="labSave"></span><div id="liveSettings"></div>
+    <button id="labWithdraw" class="link" type="button" hidden>Withdraw all shared matches</button>
+   </div>
+  </details>
+  <div id="liveHint"></div>
+ </div>
+</section>
+
 
 <main id="vHome">
 <section class="band" aria-label="Log a match">
@@ -130,7 +172,7 @@ main>.band:last-child{padding-bottom:clamp(28px,4vw,52px)}
 <div class="wrap mt">
   <div class="lastm" id="lastBox" hidden></div>
   <div class="clockp" id="clockp">
-    <div class="who"><span id="whoPt"></span><span class="mute">Playing</span><b id="whoName">Pick a character</b><span id="whoRole"></span><button class="link" id="whoChange" type="button">Pick</button></div>
+    <div class="who"><span id="whoPt"></span><span class="mute" id="whoSource">Saved pick</span><b id="whoName">Pick a character</b><span id="whoRole"></span><button class="link" id="whoChange" type="button">Pick</button></div>
     <div class="who whob" id="whoBuild" hidden></div>
     <div id="queue" class="queue" hidden></div>
 <ol class="steps" id="steps"></ol>
@@ -138,7 +180,7 @@ main>.band:last-child{padding-bottom:clamp(28px,4vw,52px)}
     <p id="keys" class="sm mute"></p>
   </div>
   <div class="drop" id="drop">
-    <h2>Results screenshot</h2>
+    <h2>Manual import</h2>
     <p id="dropTxt">Press <kbd>Ctrl</kbd>+<kbd>V</kbd> to paste it, or drop it here. Reading it fills in your stats and match time for you to check.</p>
     <div><button class="btn" type="button" id="pickFile">Choose screenshot</button><input type="file" id="file" accept="image/png,image/jpeg,image/webp" multiple hidden></div>
     <div id="autoBox" hidden></div>
@@ -193,7 +235,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 <div class="wrap">
   <div class="carhead">
     <h2 id="carH">Career</h2>
-    <div class="seg" id="modeSeg" role="group" aria-label="Filter by mode"></div>
+    <div class="hfil careerFilters"><div class="seg" id="modeSeg" role="group" aria-label="Filter by mode"></div><div id="careerUpload"></div></div>
   </div>
   <div class="tot" id="tot"></div>
   <div class="roles" id="roles" aria-hidden="true"></div>
@@ -202,7 +244,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
     <div>
       <div class="bhead"><h3>Your billboard</h3>
         <label class="sm mute">Rank by <select id="sortSel">
-          <option value="time">Time played</option><option value="surv">Time survived per match</option><option value="n">Matches</option><option value="wins">Wins</option><option value="wr">Win rate</option><option value="kos">KOs per match</option><option value="dmg">Damage per match</option><option value="rec">Teammates recovered per match</option>
+          <option value="time">Time played</option><option value="surv">Time survived per match</option><option value="n">Matches</option><option value="wins">Wins</option><option value="wr">Win rate</option><option value="kos">KOs per match</option><option value="dmg">Damage per match</option><option value="rec">Teammate recovery points per match</option>
         </select></label></div>
       <ol class="bl" id="bl"></ol>
     </div>
@@ -310,9 +352,9 @@ input[type=date]{min-height:44px;font-size:16px;padding:8px 12px;border-radius:1
 .foot .dbtns{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 </style>
 <div class="wrap">
-  <div><h3>Your data</h3><p id="dataTxt">Your matches, portraits and added characters are saved on this PC. Save a backup file now and then, and use it to move everything to another PC.</p><p class="dbtns" style="margin-top:10px"><button class="btn" type="button" id="bakBtn">Save backup file</button> <button class="btn" type="button" id="impBtn">Import backup or CSV</button> <button class="btn" type="button" id="csvBtn">Save matches as CSV</button> <button class="link" type="button" id="dataBtn">Open data folder</button> <button class="btn danger" type="button" id="clearBtn">Clear all data</button></p><p class="sm mute" style="margin-top:10px">Version <span id="verNum">…</span> · <button class="link" type="button" id="updBtn">Check for updates</button></p></div>
+  <div><h3>Your data</h3><p id="dataTxt">Your matches, portraits and added characters are saved on this PC. Save a backup file now and then, and use it to move everything to another PC.</p><p class="dbtns" style="margin-top:10px"><button class="btn" type="button" id="bakBtn">Save backup file</button> <button class="btn" type="button" id="impBtn">Import backup or CSV</button> <button class="btn" type="button" id="csvBtn">Save matches as CSV</button> <button class="link" type="button" id="dataBtn">Open data folder</button> <button class="btn danger" type="button" id="clearBtn">Clear all data</button></p><p class="sm mute" style="margin-top:10px">Version <span id="verNum">…</span> · <button class="link" type="button" id="updBtn" hidden>Check for updates</button></p></div>
   <div><h3>Roster</h3><p>42 characters and 26 alternate battle styles, current as of Plus Ultra Season 1 (December 2026), checked against <a href="https://ultrarumble.com/characters">UltraRumble.com</a>. Someone new came out? Add them from the character picker.</p></div>
-  <div><h3>Fair play</h3><p>The tracker never touches the game, its memory, files or network. Your numbers come from you, or from the results screenshots you take, and screenshots are read on this PC, never uploaded.</p></div>
+  <div><h3>Fair play</h3><p>The tracker never touches the game, its memory, files or network. Your numbers come from you, or from the results screenshots you take, and OCR runs on this PC. Community sharing publishes eligible results after connection. Community sharing includes cropped Battle and Support panels.</p></div>
 </div>
 </footer>
 
@@ -386,7 +428,7 @@ details.add summary{cursor:pointer;color:var(--acc);font-weight:600;min-height:3
     <div class="nums">
       <label><span class="fl">KOs</span><input type="number" inputmode="numeric" min="0" id="fK"></label>
       <label><span class="fl">Damage dealt</span><input type="number" inputmode="numeric" min="0" id="fD"></label>
-      <label><span class="fl">Teammates recovered</span><input type="number" inputmode="numeric" min="0" id="fH"></label>
+      <label><span class="fl">Teammate recovery points</span><input type="number" inputmode="numeric" min="0" id="fH"></label>
     </div>
     <div class="nums" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr)">
       <div><span class="fl">Match time</span><div class="tm"><input type="number" min="0" max="180" id="fMin" aria-label="Minutes"><span>min</span><input type="number" min="0" max="59" id="fSec" aria-label="Seconds"><span>sec</span></div></div>

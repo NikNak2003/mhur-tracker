@@ -1,7 +1,7 @@
 {
   "name": "mhur-tracker",
   "productName": "My Hero Ultra Rumble Tracker",
-  "version": "1.5.2",
+  "version": "1.6.0",
   "description": "Per-character career stats for My Hero Ultra Rumble, read from your own results screen.",
   "main": "main.js",
   "author": "Nick",
@@ -32,6 +32,10 @@
       "preload.js",
       "ocr.js",
       "updater.js",
+      "community.cjs",
+      "diagnostics.cjs",
+      "roster.cjs",
+      "tray.cjs",
       "app/**/*",
       "build/icon.png",
       "package.json"

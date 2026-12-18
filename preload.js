@@ -5,7 +5,11 @@ const on = (ch, cb) => { const f = (_e, ...a) => cb(...a); ipcRenderer.on(ch, f)
 
 contextBridge.exposeInMainWorld('mhur', {
   load: () => call('store:load'),
-  save: (key, value) => call('store:save', key, value),
+  save: (key, value, proof) => call('store:save', key, value, proof),
+  roster:local=>call('season:roster',local),
+  recent:{note:info=>ipcRenderer.send('recent:note',info),action:name=>call('recent:action',name)},
+  desktop:{prefs:value=>call('desktop:prefs',value),hide:()=>call('desktop:hide'),status:value=>ipcRenderer.send('desktop:status',value),onToggle:cb=>on('desktop:toggle',cb)},
+  lab: {login:url=>call('lab:login',url),verify:()=>call('lab:verify'),status:()=>call('lab:status'),configure:s=>call('lab:settings',s),withdraw:()=>call('lab:withdraw')},
   notify: body => call('notify', body),
   focus: () => call('app:focus'),
   shots: {

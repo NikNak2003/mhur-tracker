@@ -79,13 +79,13 @@
 
   // img: a decoded image (HTMLImageElement or ImageBitmap)
   // returns { battle, support, title } as PNG bytes (null when a panel looks empty)
-  async function prep(img) {
+  async function prep(img,variant=0) {
     const A = area(img.width, img.height), out = { rows: {} };
     for (const k of ['battle', 'support']) {
       const [x0, x1] = REF[k], rows = [];
       out.rows[k] = [];
       REF.rows.forEach((y, i) => {
-        const r = cut(img, A, x0, x1, y - REF.half, y + REF.half, true);
+        const r = cut(img, A, x0, x1, y - REF.half, y + REF.half, true, variant===1?1.75:2, [100,95,115][variant]);
         if (r.n > 200) { rows.push(r.c); out.rows[k].push(i) }
       });
       out[k] = rows.length ? await toPng(stack(rows)) : null;
@@ -102,6 +102,151 @@
     const A = area(img.width, img.height), [x0, x1] = REF[k], y = REF.rows[i], out = [];
     for (const [k, d] of LOOKS) out.push(await toPng(stack([cut(img, A, x0, x1, y - REF.half, y + REF.half, true, k, d).c])));
     return out;
+  }
+  // 12 x 18 bitmaps of the Rating points font, separate from label OCR.
+  const scoreFont=[
+      "7fefffffff1ff1ff3ff2ff2ff6ff4ffcff8ff8ff8fffffff7fe3fc",
+      "ffcffcffc3fc3fc3fc3fc3fc3fc3fc3fc3fc3fc3fcffffffffffff",
+      "7fefffffff0fe0f00f3ff7ffffeffcf00f00f00f0fffffffffffff",
+      "7fefffffff0fe0f00f0ff0ff0fe0ff00f00fe0ff0fffffff7fe3fc",
+      "1fc1fc3dc39c39c79c71c71cf1cffffffffffff01c07e07e07e07e",
+      "ffffffffff00f00f00ffeffeffffff00f00fe0ff0fffffff7fe3fc",
+      "7fefffffff00f00f00ffeffefffffff0ff0ff0ff0fffffff7fe3fc",
+      "ffffffffff1e01e03e03c03c03c0780780f00f00f03f83fc3fc3f8",
+      "7fefffffff0ff0ff0ffff7fe7fe7fff0ff0ff0ff0fffffff7fe3fc",
+      "7fefffffff0ff0ff0ffffffffff7ff00f00f00ff0fffffff7fe3fc"
+  ].map(s=>
+    s.match(/.../g).flatMap(row=>Array.from({length:12},(_,i)=>parseInt(row,16)>>(11-i)&1)));
+
+  function scoreStrip(img,A,right,y,scale,dark){
+    const c=cut(img,A,right-135,right+6,y-16,y+16,false,scale,dark).c;
+    const w=c.width,h=c.height,data=c.getContext('2d').getImageData(0,0,w,h).data;
+    const ink=(x,j)=>data[4*(j*w+x)]===0;
+    const cols=new Uint16Array(w);
+    for(let x=0;x<w;x++)for(let j=0;j<h;j++)if(ink(x,j))cols[x]++;
+    let end=135*scale,text='';
+    for(let x=w-1;x>=0;){
+      while(x>=0&&cols[x]<=2*scale)x--;
+      if(x<0||end-x>8*scale)break;
+      if(!text&&Math.abs(end-x)>4*scale)return null;
+      const last=x;
+      while(x>=0&&cols[x]>2*scale)x--;
+      const left=x+1,width=last-x;
+      if(!left||width<8*scale||width>25*scale)return null;
+      let top=h,base=0;
+      for(let j=0;j<h;j++)for(let i=left;i<=last;i++)if(ink(i,j)){top=Math.min(top,j);base=j;break}
+      if(base-top+1<28*scale)return null;
+      const bits=[];
+      for(let j=0;j<18;j++)for(let i=0;i<12;i++)bits.push(+ink(
+        left+Math.floor((i+.5)*width/12),top+Math.floor((j+.5)*(base-top+1)/18)));
+      const [best,next]=scoreFont.map((ref,digit)=>({
+        digit,err:ref.reduce((n,b,k)=>n+(b!==bits[k]),0)
+      })).sort((a,b)=>a.err-b.err);
+      if(best.err>26||next.err-best.err<5||text.length>=5)return null;
+      // A visible lower-left stroke separates 6/8 from 5/9.
+      if([5,6,8,9].includes(best.digit)){
+        const stroke=[10,11,12].reduce((sum,j)=>sum+bits[12*j+1],0);
+        if([6,8].includes(best.digit)?stroke<2:stroke>1)return null;
+      }
+      text=best.digit+text;end=left;
+    }
+    return text&&!text.startsWith('0')?Number(text):null;
+  }
+
+  // Battle and Support independently gain 26px when they don't have a scrollbar.
+  // Look for the wide row border before reading so we can't drop the final digit.
+  function scoreRight(img,A,y,support){
+    const base=support?1260:601;
+    const {n}=cut(img,A,base+34,base+48,y-8,y+8,false,1,90);
+    return base+(n>=26?26:0);
+  }
+
+  function readScore(img,row,support=false){
+    const A=area(img.width,img.height),y=REF.rows[row],right=scoreRight(img,A,y,support);
+    const a=scoreStrip(img,A,right,y,1,85);
+    return a!=null&&a===scoreStrip(img,A,right,y,2,115)?a:null;
+  }
+
+  // Whole-panel OCR can merge digits or skip a row. Locate the physical row
+  // by its own label and require the points font to confirm that same row.
+  async function retryStat(img,rows,r,ocr,field){
+    const support=field==='recovered',key=support?'rec':'kos',list=support?'support':'battle';
+    if(!r[key+'Fixed']&&r[key+'Ok']&&!r.zeroed?.includes(field)&&!tooBig(field,r[field]))return;
+    const A=area(img.width,img.height),candidates=[];
+    for(const row of rows[list]){
+      const points=readScore(img,row,support);
+      if(!points||!support&&points%1000)continue;
+      const value=support?points:points/1000;
+      if(tooBig(field,value))continue;
+      const y=REF.rows[row],end=support?scoreRight(img,A,y,true)-104:350;
+      candidates.push({value,points,y,end});
+    }
+    if(!candidates.length)return;
+    const valid=new Set();
+    // More compute for an unreadable label, never more votes for a single frame.
+    for(const [scale,threshold] of [[2,95],[2.75,115],[1.5,78]]){
+      const texts=await ocr(await Promise.all(candidates.map(({end,y})=>{
+        const {c}=cut(img,A,support?756:101,end,y-18,y+18,true,scale,threshold);
+        return toPng(stack([c]));
+      })));
+      candidates.forEach((candidate,i)=>{
+        const label=texts[i]||'';
+        if(support&&!/^\s*team\s*mates\s+recovered\b/i.test(label))return;
+        const alt=parse({battle:'',support:'',title:'',[list]:label});
+        if(!alt[key+'Fixed']&&alt[field]===candidate.value)valid.add(candidate);
+      });
+      if(valid.size||support&&r.zeroed?.includes(field)&&texts.every(t=>/^\s*(?:assist|k\W*o\W*assists|team items|phase|cheer)/i.test(t)))break;
+    }
+    if(valid.size!==1)return;
+    const [{points,value}]=valid;
+    if(r.scores[field]!=null&&r.scores[field]!==points)return;
+    r.scores[field]=points;r[field]=value;r[key+'Ok']=true;r[key+'Fixed']=false;
+    r.zeroed=r.zeroed.filter(k=>k!==field);
+    r.check=r.check.filter(k=>k!==key);
+  }
+
+  async function verifyScores(img,rows,r,ocr){
+    r.scores={};
+    for(const [field,key] of [['damage','dmg'],['kos','kos'],['survived','surv'],['recovered','rec']]){
+      const support=field==='recovered',list=support?'support':'battle';
+      const row=rows[list][r[key+'Line']];
+      if(row==null||rows[list].length!==r[list+'Lines'])continue;
+      const pts=readScore(img,row,support);
+      if(pts==null)continue;
+      const matches=v=>v!=null&&(field==='damage'?okDmg(v,pts):POINTS[field](v)===pts);
+      // Reject impossible scores, including bad reads of a single digit.
+      if(field==='damage'&&!matches(Math.ceil(pts/1.5))||
+        field==='kos'&&pts%1000||field==='survived'&&pts%3)continue;
+      r.scores[field]=pts;
+      let v=field==='damage'?r.dmgRead?.L:r[key+'Fixed']||field==='survived'&&r.survFromPts?null:r[field];
+      if(!matches(v)){
+        // Re-read the label in isolation. Never reconstruct a vote from points alone.
+        const A=area(img.width,img.height),y=REF.rows[row];
+        const end=support?scoreRight(img,A,y,true)-104:465;
+        const labels=await Promise.all([[1.5,78],[2.5,115]].map(([scale,lim])=>
+          toPng(stack([cut(img,A,support?756:101,end,y-18,y+18,true,scale,lim).c]))));
+        for(const text of await ocr(labels)){
+          const alt=parse({battle:'',support:'',title:'',[list]:text||''});
+          if(matches(alt[field])&&!alt[key+'Fixed']&&!alt.survFromPts){v=alt[field];break}
+        }
+      }
+      if(!matches(v)||tooBig(field,v))continue;
+      r[field]=v;r[key+'Ok']=true;r[key+'Fixed']=false;
+      if(field==='survived'){r.survPoints=pts;r.survFromPts=false}
+      if(field==='damage')r.notes=r.notes.filter(n=>n!==CONFETTI);
+      r.check=r.check.filter(k=>k!==key);
+    }
+    if(r.kosFixed||tooBig('kos',r.kos)||r.koLike||r.kos!=null&&!r.kosOk)
+      await retryStat(img,rows,r,ocr,'kos');
+    if(r.recovered==null||r.recFixed||!r.recOk||r.zeroed?.includes('recovered'))
+      await retryStat(img,rows,r,ocr,'recovered');
+  }
+
+  async function damageLooks(img,i) {
+    const A=area(img.width,img.height),y=REF.rows[i];
+    // Separate the proportional damage label from the large points typeface.
+    const strips=[[101,420,2,75],[458,609,2,85],[101,420,2.5,110],[460,609,1.5,100]];
+    return Promise.all(strips.map(([a,b,s,t])=>toPng(stack([cut(img,A,a,b,y-19,y+19,true,s,t).c]))));
   }
   async function rowPng(img, k, i) {
     const A = area(img.width, img.height), [x0, x1] = REF[k], y = REF.rows[i];
@@ -142,6 +287,7 @@
   const okDmg = (d, P) => d != null && P != null && Math.floor(d * 1.5) === P;
   // "11,611 Damage 17416": label number before "Dam", points after it
   function damageLine(line) {
+    line=line.replace(/(\d{1,2})\s+(\d{3})(?=\s*Dam)/i,'$1$2');
     const l = line.replace(/[‘’'`"“”]/g, '');
     const m = l.match(/(\d(?:[\d,.]*\d)?)\s*D\s*a\s*m/i);
     if (!m) return null;
@@ -154,6 +300,7 @@
     pairs = pairs.filter(Boolean);
     const tally = a => { const c = new Map(); for (const v of a) c.set(v, (c.get(v) || 0) + 1); return [...c].sort((x, y) => y[1] - x[1]).map(x => x[0]) };
     const direct = tally(pairs.filter(p => okDmg(p.L, p.P)).map(p => p.L));
+    if (direct.length>1) return {v:null,ok:false};
     if (direct.length) return { v: direct[0], ok: true };
     const L = tally(pairs.map(p => p.L).filter(v => v != null))[0] ?? null;
     const Ds = tally(pairs.filter(p => p.P != null && okDmg(Math.ceil(p.P / 1.5), p.P)).map(p => Math.ceil(p.P / 1.5)));
@@ -205,9 +352,28 @@
     }
     return false;
   }
-  function recheckDamage(r, texts) {
+  function recheckDamage(r, texts, split=[]) {
     const pairs = [r.dmgRead, ...texts.map(t => lines(t).map(damageLine).find(Boolean))];
+    const labels=[],points=[];
+    for(let i=0;i<split.length;i+=2){
+      const label=damageLine((split[i]||'').replace(/(\d{1,2})\s+(\d{3})(?=\s*Dam)/i,'$1$2'));
+      const raw=(split[i+1]||'').trim();
+      if(label)labels.push(label.L);
+      if(/^[0-9]{1,5}$/.test(raw))points.push(Number(raw));
+    }
+    if(labels.length>=2&&labels.every(v=>v===labels[0])){
+      for(const P of points)if(okDmg(labels[0],P))pairs.push({L:labels[0],P});
+    }
     settle(r, pairs);
+    if(!r.dmgOk||r.dmgFixed){
+      // Consistent digits are a useful draft even when a 7 in the points
+      // column was read as a 1. This is not evidence for an upload.
+      if(labels.length>=2&&labels.every(v=>v===labels[0])&&labels[0]!==r.damage){
+        r.damage=labels[0];r.dmgOk=false;r.dmgNear=false;r.dmgFixed=false;
+        r.notes=r.notes.filter(n=>n!==CONFETTI);
+        if(!r.check.includes('dmg'))r.check.push('dmg');
+      }
+    }
     return r;
   }
 
@@ -252,7 +418,7 @@
         const fromPts = v == null && P != null;
         // (points just one digit off the time read: the points font, not confetti, so keep the time)
         if (v == null || (P != null && P !== v && P > v && !oneOff(v * 3, pts) && inside(Math.floor(v / 60), Math.floor(P / 60)))) { r.survFixed = v !== P; v = P }
-        r.survived = v; r.survFromPts = fromPts; r.survOk = P != null && v === P && !fromPts; r.survNear = !fromPts && !r.survOk && v != null && close(v * 3, pts, lastTok(l)); r.survLine = bi; r.found++;
+        r.survPoints = P == null ? null : pts; r.survived = v; r.survFromPts = fromPts; r.survOk = P != null && v === P && !fromPts; r.survNear = !fromPts && !r.survOk && v != null && close(v * 3, pts, lastTok(l)); r.survLine = bi; r.found++;
         if (fromPts) r.check.push('surv');
         continue;
       }
@@ -767,7 +933,7 @@
     return best && !tie ? { id: best.id } : null;
   }
 
-  const api = { colorFix, tooBig, LIMIT, fillZeros, prep, parse, modeOf, rowLooks, rowPng, recheckDamage, confirmRow, damageLine, area, REF, isResults,
+  const api = { colorFix, tooBig, LIMIT, fillZeros, prep, parse, modeOf, rowLooks, readScore, verifyScores, damageLooks, rowPng, recheckDamage, confirmRow, damageLine, area, REF, isResults,
     charScreen, charPngs, matchChar, lobbyFits, roleOf, sigDiff, CHAR, EQ, equipped, eqPngs, iconRef, matchIcon, matchSpecial };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MHURReader = api;

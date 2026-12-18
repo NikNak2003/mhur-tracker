@@ -14,7 +14,7 @@ const MHUR_STEAM_APPID = '1607250';
 const ICON = path.join(__dirname, 'build', 'icon.png');
 
 if (!app.requestSingleInstanceLock()) { app.quit(); return }
-if (app.isPackaged) app.setAppUserModelId('com.mhurtracker.app');
+if (app.isPackaged) app.setAppUserModelId('community.mhur.tracker');
 
 let win = null;
 const userDir = () => app.getPath('userData');
@@ -24,12 +24,12 @@ const dataDir = () => path.join(userDir(), 'data');
 function createWindow() {
   win = new BrowserWindow({
     width: 1280, height: 900, minWidth: 420, minHeight: 520,
-    backgroundColor: '#ffc81f', title: 'My Hero Ultra Rumble Tracker', icon: ICON,
+    backgroundColor: '#101218', title: 'My Hero Ultra Rumble Tracker', icon: ICON,
     autoHideMenuBar: true, show: false,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, backgroundThrottling: false }
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false, spellcheck: false, backgroundThrottling: false }
   });
   win.loadFile(path.join(__dirname, 'app', 'index.html'));
-  win.once('ready-to-show', () => win.show());
+  require('./tray.cjs').install(require('electron'),win,ICON,focusWin);
   // Links open in the normal browser; the app window never navigates away.
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' } });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file:')) { e.preventDefault(); if (/^https?:\/\//.test(url)) shell.openExternal(url) } });
@@ -43,11 +43,11 @@ function buildMenu() {
     { label: 'File', submenu: [
       { label: 'Open data folder', click: () => shell.openPath(dataDir()) },
       { type: 'separator' },
-      { label: 'Check for updates', click: manualCheck },
-      { label: 'Update automatically', type: 'checkbox', checked: updPrefs.auto, click: m => setAutoUpdate(m.checked) },
+
+
       { type: 'separator' }, { role: 'quit' }] },
     { role: 'editMenu' },
-    { label: 'View', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] }
+    { label: 'View', submenu: [{ role: 'reload' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] }
   ]));
 }
 
@@ -56,9 +56,10 @@ const KEYS = ['matches', 'state', 'portraits', 'builds'];   // builds: since 1.5
 const fileOf = k => path.join(dataDir(), k + '.json');
 function readJson(f) { try { return JSON.parse(fs.readFileSync(f, 'utf8')) } catch (e) { return undefined } }
 const chains = {};
+let share=null;
 function save(k, v) {
   const body = JSON.stringify(v);
-  chains[k] = (chains[k] || Promise.resolve()).then(async () => {
+  chains[k] = (chains[k] || Promise.resolve()).catch(()=>{}).then(async () => {
     const f = fileOf(k), tmp = f + '.tmp';
     await fsp.mkdir(dataDir(), { recursive: true });
     await fsp.writeFile(tmp, body);
@@ -82,7 +83,11 @@ ipcMain.handle('store:load', () => {
   for (const k of KEYS) { const v = readJson(fileOf(k)); out[k] = v !== undefined ? v : (readJson(fileOf(k) + '.bak') ?? null) }
   return out;
 });
-ipcMain.handle('store:save', (e, k, v) => { if (!KEYS.includes(k)) throw new Error('bad key'); return save(k, v) });
+ipcMain.handle('store:save', async (e,k,v,proof)=>{
+    if(!KEYS.includes(k))throw new Error('bad key');
+    await save(k,v);
+    if(k==='matches'&&share)try{return share(v,proof)}catch(err){console.warn('[community]',err.message)}
+  });
 
 /* ---------------- notifications ---------------- */
 ipcMain.handle('notify', (e, body) => {
@@ -289,10 +294,14 @@ ipcMain.handle('update:install', () => {
 });
 
 /* ---------------- lifecycle ---------------- */
-app.on('second-instance', focusWin);
+app.on('second-instance', (_,argv)=>{if(!argv.includes('--tray'))focusWin()});
 app.whenReady().then(() => {
   fs.mkdirSync(dataDir(), { recursive: true });
   dailyBackup();
+  const diagnostics=require('./diagnostics.cjs').install(userDir(),ipcMain,shell,app.getVersion());
+  try{
+    share=require('./community.cjs').install(userDir(),ipcMain,require('electron').safeStorage,()=>readJson(fileOf('matches')),diagnostics);
+  }catch(e){console.warn('[community]',e.message)}
   loadUpdPrefs();
   buildMenu();
   session.defaultSession.setDisplayMediaRequestHandler(async (req, cb) => {
