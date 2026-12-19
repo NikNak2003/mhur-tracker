@@ -44,8 +44,8 @@ function buildMenu() {
     { label: 'File', submenu: [
       { label: 'Open data folder', click: () => shell.openPath(dataDir()) },
       { type: 'separator' },
-
-
+      { label: 'Check for updates', click: manualCheck },
+      { label: 'Update automatically', type: 'checkbox', checked: updPrefs.auto, click: m => setAutoUpdate(m.checked) },
       { type: 'separator' }, { role: 'quit' }] },
     { role: 'editMenu' },
     { label: 'View', submenu: [{ role: 'reload' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] }

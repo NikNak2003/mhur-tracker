@@ -1707,6 +1707,7 @@ $('#impBtn').onclick=async()=>{
 };
 $('#dataBtn').onclick=()=>API.openData();
 
+API.info?.().then(i=>{if(i&&i.version)$('#verNum').textContent=i.version}).catch(()=>{});
 $('#updBtn').onclick=async()=>{
   if(!API.update)return toast("This copy can't check for updates.");
   const b=$('#updBtn');b.disabled=true;b.textContent='Checking…';

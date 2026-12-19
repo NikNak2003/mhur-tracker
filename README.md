@@ -16,8 +16,8 @@ Free · No account · By NiKNaK and LFJ · Unofficial fan tool
 
 ## Contents
 
+- [What's new in 1.6.2](#whats-new-in-162)
 - [What's new in 1.6.1](#whats-new-in-161)
-- [What's new in 1.6.0](#whats-new-in-160)
 - [What it does](#what-it-does)
 - [Download and install](#download-and-install)
 - [Tutorial: your first match](#tutorial-your-first-match)
@@ -33,7 +33,14 @@ Free · No account · By NiKNaK and LFJ · Unofficial fan tool
 - [How it was made](#how-it-was-made)
 - [Building it yourself](#building-it-yourself)
 - [Credits and license](#credits-and-license)
-- [Older versions: what's new](#whats-new-in-152)
+- [Older versions: what's new](#whats-new-in-160)
+
+## What's new in 1.6.2
+
+- **Check for updates is back:** at the bottom of the Tracker tab, next to the version number (and the version number is back too). It went missing in 1.6.0.
+- **Update options are back in the File menu** (press **Alt** to show the menu bar): **Check for updates**, and **Update automatically** to turn automatic updates on or off.
+
+**Updating:** like every update since 1.3.1, it installs by itself. Your stats, builds and portraits are kept.
 
 ## What's new in 1.6.1
 
@@ -48,25 +55,6 @@ Made together with LFJ.
 - **What moderators see:** moderators can now also see a crop of your levels (they already saw your portrait, tuning icons and rank badge).
 
 **Updating:** like every update since 1.3.1, it installs by itself. Your stats, builds and portraits are kept.
-
-## What's new in 1.6.0
-
-The biggest update yet, made together with LFJ.
-
-- **Community stats website:** see pick rates, win rates, KOs, damage and the most used special tunings for every character and battle style, from everyone who shares their matches. Filter by Ranked or Unranked, by rank (Beginner to Ace) and by the last 7, 14 or 30 days: [mhur-tracker.rumble-stats.workers.dev](https://mhur-tracker.rumble-stats.workers.dev).
-- **Automatic sharing:** matches the tracker has fully confirmed are shared to the website by themselves. It's **on by default**, it's anonymous, and you can stop sharing or take back everything you've shared at any time. See [Community stats and sharing](#community-stats-and-sharing).
-- **Double-checks your character during the match:** besides the character select screen, the tracker now looks at your portrait and your two special tunings in the corner of the screen during the match. It still knows who you're playing even if character select was skipped, and it notices when you're spectating a teammate.
-- **Your rank:** it reads your rank badge (Beginner, Amateur, Pro, Expert or Ace), so the website can show stats per rank.
-- **Faster results:** the tracker reads the Rating tab as soon as its panels stop moving, about a second after they appear, so you can move on sooner.
-- **Reads the points more reliably:** the big points numbers are now read with a built-in copy of the game's own number font, and every stat is checked against its points. KOs and Teammates Recovered get a second, row-by-row look when something doesn't add up.
-- **No special tunings:** if both of your special tuning slots are empty, the tracker recognizes that too.
-- **New characters arrive by themselves:** the character list is downloaded from the website when the tracker starts and every 2 hours, so new characters and battle styles show up without an app update.
-- **Runs in the tray and starts with Windows:** the tracker now opens by itself when you sign in to Windows and keeps running in the tray (by the clock) when you close its window. Both are **on by default** and easy to turn off. See [The tray and starting with Windows](#the-tray-and-starting-with-windows).
-- **New look:** a darker design and a new lightning icon. Miss the comic background? Tick **Fun background**.
-- **Clear reasons:** when a match isn't shared, the tracker tells you why ("Local only: …").
-- **Local diagnostics:** the tracker keeps a small log of your last 10 games (no pictures or text from your screen) that you can send when reporting a bug.
-
-**Updating from 1.5.2:** like every update since 1.3.1, it installs by itself. Your stats, builds and portraits are kept.
 
 ## What it does
 
@@ -357,6 +345,25 @@ You only need this if you want to change the code. To just use the app, download
 Found a bug or have an idea? Ask in the [Discord](https://discord.gg/9FhGVJVMa) or [open an issue](../../issues), and attach a screenshot if it's about reading the results screen.
 
 ## Older versions
+
+### What's new in 1.6.0
+
+The biggest update yet, made together with LFJ.
+
+- **Community stats website:** see pick rates, win rates, KOs, damage and the most used special tunings for every character and battle style, from everyone who shares their matches. Filter by Ranked or Unranked, by rank (Beginner to Ace) and by the last 7, 14 or 30 days: [mhur-tracker.rumble-stats.workers.dev](https://mhur-tracker.rumble-stats.workers.dev).
+- **Automatic sharing:** matches the tracker has fully confirmed are shared to the website by themselves. It's **on by default**, it's anonymous, and you can stop sharing or take back everything you've shared at any time. See [Community stats and sharing](#community-stats-and-sharing).
+- **Double-checks your character during the match:** besides the character select screen, the tracker now looks at your portrait and your two special tunings in the corner of the screen during the match. It still knows who you're playing even if character select was skipped, and it notices when you're spectating a teammate.
+- **Your rank:** it reads your rank badge (Beginner, Amateur, Pro, Expert or Ace), so the website can show stats per rank.
+- **Faster results:** the tracker reads the Rating tab as soon as its panels stop moving, about a second after they appear, so you can move on sooner.
+- **Reads the points more reliably:** the big points numbers are now read with a built-in copy of the game's own number font, and every stat is checked against its points. KOs and Teammates Recovered get a second, row-by-row look when something doesn't add up.
+- **No special tunings:** if both of your special tuning slots are empty, the tracker recognizes that too.
+- **New characters arrive by themselves:** the character list is downloaded from the website when the tracker starts and every 2 hours, so new characters and battle styles show up without an app update.
+- **Runs in the tray and starts with Windows:** the tracker now opens by itself when you sign in to Windows and keeps running in the tray (by the clock) when you close its window. Both are **on by default** and easy to turn off. See [The tray and starting with Windows](#the-tray-and-starting-with-windows).
+- **New look:** a darker design and a new lightning icon. Miss the comic background? Tick **Fun background**.
+- **Clear reasons:** when a match isn't shared, the tracker tells you why ("Local only: …").
+- **Local diagnostics:** the tracker keeps a small log of your last 10 games (no pictures or text from your screen) that you can send when reporting a bug.
+
+**Updating from 1.5.2:** like every update since 1.3.1, it installs by itself. Your stats, builds and portraits are kept.
 
 ### What's new in 1.5.2
 
