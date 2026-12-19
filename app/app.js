@@ -150,10 +150,10 @@ async function hudStrip(frame,read,pick){
   if(!ring||!face||face.partial||face.id!==pick.char||face.err>=47||face.gap<=(face.err<38?5:9)||
     (pick.noTunings?!read.empty:icons.length!==2||!icons.every(ic=>ic&&ic.err<49&&ic.gap>4)||icons[0].id===icons[1].id||
     bKey(pick.char,icons.map(i=>i.id))!==pick.build))return null;
-  const canvas=document.createElement('canvas');canvas.width=288;canvas.height=96;
+  const canvas=document.createElement('canvas');canvas.width=288;canvas.height=128;
   const g=canvas.getContext('2d',{alpha:false}),s=frame.height/1000;
-  g.fillStyle='#101014';g.fillRect(0,0,288,96);
-  // Mask the nameplate and omit the level text below the icons.
+  g.fillStyle='#101014';g.fillRect(0,0,288,128);
+  // Mask the portrait nameplate. Keep the printed level with its sorted slot.
   function tile(i,x,y,r,round){
     g.save();g.beginPath();
     if(round)g.arc(i*96+48,48,45,0,2*Math.PI);
@@ -163,7 +163,22 @@ async function hudStrip(frame,read,pick){
   }
   tile(0,ring.x,ring.y,43,true);
   const order=pick.noTunings||icons[0].id<icons[1].id?[542,635]:[635,542];
-  order.forEach((x,i)=>tile(i+1,x,ring.y+67,40,false));
+  order.forEach((x,i)=>{
+    tile(i+1,x,ring.y+67,40,false);
+    if(!pick.noTunings)g.drawImage(frame,(x-28)*s,(ring.y+100)*s,56*s,26*s,i*96+110,95,68,32);
+  });
+  return cropWebp(canvas,32768,.92);
+}
+// Reuse the verified strip even if the game hid the tuning icons on revive.
+async function badgeStrip(frame,strip){
+  const canvas=document.createElement('canvas');canvas.width=384;canvas.height=128;
+  const g=canvas.getContext('2d',{alpha:false}),s=frame.height/1000;
+  g.fillStyle='#101014';g.fillRect(0,0,384,128);
+  g.save();g.beginPath();g.arc(336,48,45,0,2*Math.PI);g.clip();
+  g.drawImage(frame,279*s,15*s,86*s,86*s,288,0,96,96);
+  g.restore();
+  const icons=await createImageBitmap(new Blob([strip],{type:'image/webp'}));
+  try{g.drawImage(icons,0,0)}finally{icons.close()}
   return cropWebp(canvas,32768,.92);
 }
 async function cropWebp(canvas,limit,quality){
@@ -280,6 +295,31 @@ function resultIssue(m,proof){
   if(pair.length!==2||pair[0]===pair[1]||pair.some(x=>!x||x.startsWith('x-')))return 'tuning pair unconfirmed.';
   return null;
 }
+function clearPanels(rows){
+  if(rows.length<5||rows.length>10)return rows;
+  const keys=['mode','champion','damage','kos','survived','recovered'];
+  const clean=rows.filter(r=>['Ranked','Unranked'].includes(r.mode)&&typeof r.champion==='boolean'&&
+    r.dmgOk&&!r.dmgFixed&&r.survOk&&!r.survFixed&&!r.survFromPts&&r.kosOk&&!r.kosFixed&&r.recOk&&!r.recFixed&&
+    r.damage>0&&r.survived>0&&r.survPoints===r.survived*3&&
+    (r.dmgRead?.P===Math.floor(r.damage*1.5)||r.scores?.damage===Math.floor(r.damage*1.5))&&
+    r.rows?.battle?.length>=2&&Array.isArray(r.rows?.support)&&
+    r.battleLines===r.rows.battle.length&&r.supportLines===r.rows.support.length);
+  if(clean.length<3||clean.length===rows.length||rows.length-clean.length>2)return rows;
+  const ref=clean[0],layout=JSON.stringify(ref.rows);
+  if(clean.some(r=>JSON.stringify(r.rows)!==layout))return rows;
+  const expected={damage:Math.floor(ref.damage*1.5),survived:ref.survived*3,kos:ref.kos*1000,recovered:ref.recovered};
+  for(const r of rows){
+    if(keys.some(k=>r[k]!=null&&r[k]!==ref[k]))return rows;
+    if(Object.keys(expected).some(k=>r.scores?.[k]!=null&&r.scores[k]!==expected[k]))return rows;
+    if(r.dmgRead?.P!=null&&r.dmgRead.P!==expected.damage)return rows;
+    if(r.survPoints!=null&&r.survPoints!==expected.survived)return rows;
+  }
+  for(const key of ['damage','survived','kos','recovered']){
+    if(ref[key]===0&&clean.every(r=>r.zeroed?.includes(key)))continue;
+    if(clean.filter(r=>r.scores?.[key]===expected[key]).length<2)return rows;
+  }
+  return clean;
+}
 const API=window.mhur;
 let labPick=null,labChecks=0,labLast=0,labGeneration=0;
 function labReset(){context.pick=null;labPick=null;live.preview=null;labChecks=0;labGeneration++}
@@ -358,13 +398,13 @@ function renderMatch(){
   wb.hidden=bOn()&&!c;
   wb.innerHTML=!bOn()?'<span class="mute">Builds are off.</span><button class="link" type="button" data-a="bOn">Turn on builds</button>'
     :c?`<span class="mute">${current.character?current.verified?"HUD build":"Preview":"Saved build"}</span>${bb?`${bIcons(bb,60)}<b>${esc(bLabel(bb))}</b>${bCostume(bb,64)}`:current.pick?.noTunings?'<b>No special tunings</b>':'<span class="mute">not set</span>'}<span class="wba"><button class="link" type="button" data-a="bCurMain">${bb?'Change':'Set build'}</button><button class="link boff" type="button" data-a="bOff">Turn off builds</button></span>`:'';
-  const shot=auto.detect&&auto.results!==false?(auto.autoSave!==false?'Stay on the Rating tab of the results screen for a few seconds.<small>Auto-detect (beta) reads it and saves the match on its own. After a win, confetti can make it take a few extra seconds. If it isn\'t sure about a number, the tracker\'s taskbar icon flashes so you can check it.</small>'
-      :'Stay on the Rating tab of the results screen for a second.<small>Auto-detect (beta) spots it and reads your stats and match time on its own, then you check and save.</small>')
+  const shot=auto.detect&&auto.results!==false?(auto.autoSave!==false?'Stay on the Rating tab of the results screen for a few seconds.<small>Auto-detect reads it and saves the match on its own. After a win, confetti can make it take a few extra seconds. If it isn\'t sure about a number, the tracker\'s taskbar icon flashes so you can check it.</small>'
+      :'Stay on the Rating tab of the results screen for a second.<small>Auto-detect spots it and reads your stats and match time on its own, then you check and save.</small>')
     :auto.on&&watching?`Press ${shotKeys()} on the Rating tab of the results screen.<small>The tracker reads your stats and match time on its own, then you check and save.</small>`
     :'Screenshot the Rating tab of the results screen and paste it here.<small>Or turn on automatic Rating capture.</small>';
   $('#steps').innerHTML=[
     auto.detect&&auto.pickChar!==false
-      ?[c?'Check you\'re on the right character.':'Pick your character in the game.',`<small>Auto-detect (beta) picks it up when you choose a character on the game's character select screen${bOn()&&auto.pickBuild!==false?', along with your build (your two special tunings)':''}. If it's ever wrong, change it above.</small>`]
+      ?[c?'Check you\'re on the right character.':'Pick your character in the game.',`<small>Auto-detect picks it up when you choose a character on the game's character select screen${bOn()&&auto.pickBuild!==false?', along with your build (your two special tunings)':''}. If it's ever wrong, change it above.</small>`]
       :[c?'Check you\'re on the right character.':'Pick the character you\'re playing above.','<small>The results screen doesn\'t say who you played, so change it above when you switch.</small>'],
     ['Play your match.','<small>No timer needed: the results show how long you survived.</small>'],
     [shot,'']].map(([t,sm],i)=>`<li><span class="num" aria-hidden="true">${i+1}</span><span class="txt">${t}${sm}</span></li>`).join('');
@@ -747,7 +787,7 @@ function tagGo(){
 }
 function buildsOff(on){
   delete context.awaiting;resetHud();eq.gen++;eq.sig=null;
-  if(labPick){labPick.build=null;labPick.preview=null;delete labPick.hud;delete labPick.noTunings}
+  if(labPick){labPick.build=null;labPick.preview=null;delete labPick.hud;delete labPick.badgeHud;delete labPick.badgeTier;delete labPick.noTunings}
   if(live.preview)live.preview.build=null;
   S.trackBuilds=!!on;saveState();render();
   toast(on?'Builds are on.':'Builds are off everywhere. Your builds and tags are kept, in case you turn them back on.');
@@ -795,7 +835,9 @@ function openLog(edit,detected=undefined,quiet=false){
     const char=detected===undefined?S.last||null:detected?.char||null,av=avgSecs(char);
     D={id:newId(),char,mode:S.mode,win:null,kos:null,dmg:null,rec:null,secs:Math.round(av.secs),est:true,shots:[],filled:{},note:estNote(av),build:detected===undefined?(bOn()?curBuild(char):null):detected?.build||null};
   }
-  $('#logH').textContent=D.edit?'Edit match':'Log match';
+  $('#logH').textContent=D.edit?'Edit local match':'Log match';
+  $('#fSave').textContent=D.edit?'Save locally':'Save match';
+  $('#localEditNote').hidden=!D.edit;
   D.quiet=quiet;fillForm();if(!quiet)open('logOv');
 }
 function openQueued(id){
@@ -845,9 +887,23 @@ function renderShots(){
     `<button class="btn" type="button" data-a="addshot">${D.shots.length?'Add another':'Add screenshot'}</button>`+
     (D.shots.length?' <button class="link" type="button" data-a="reread">Read again</button>':'');
   box.querySelectorAll('img').forEach((img,i)=>img.src=URL.createObjectURL(D.shots[i]));
-  if(!D.shots.length&&!readCtl)$('#fRead').textContent='Paste or drop your results screenshot and the numbers fill in for you.';
+  if(!D.shots.length&&!readCtl&&!D.fromQueue)$('#fRead').textContent='Paste or drop your results screenshot and the numbers fill in for you.';
 }
-function readNum(id){const t=$(id).value.trim();if(t==='')return null;const n=Number(t.replace(/,/g,''));return Number.isFinite(n)&&n>=0?Math.round(n):NaN}
+function readNum(id){if($(id).validity.badInput)return NaN;const t=$(id).value.trim();if(t==='')return null;if(!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(t))return NaN;
+  const n=Number(t.replace(/,/g,''));return Number.isSafeInteger(n)?n:NaN}
+function validEdit(){
+  const err=$('#fErr');
+  err.textContent='';
+  for(const id of ['#fK','#fD','#fH','#fMin','#fSec']){
+    const el=$(id),v=readNum(id);
+    if(!Number.isNaN(v)&&!el.validity.rangeOverflow)continue;
+    const name=el.getAttribute('aria-label')||el.labels[0].textContent.trim();
+    err.textContent=name+' must be a whole number '+(el.max?'from 0 to '+el.max:'of 0 or more')+'.';
+    el.focus();el.select();
+    return false;
+  }
+  return true;
+}
 function syncForm(){
   if(!D)return;
   for(const [k,id] of [['kos','#fK'],['dmg','#fD'],['rec','#fH']]){const v=readNum(id);D[k]=Number.isNaN(v)?null:v}
@@ -855,6 +911,7 @@ function syncForm(){
 }
 async function saveLog(proof=null){
   const err=t=>{$('#fErr').textContent=t};
+  if(!validEdit())return;
   if(!D.char)return err('Pick the character you played.');
   if(typeof D.win!=='boolean')return err('Pick whether you were champion.');
   const v={};for(const [k,id,n] of [['kos','#fK','KOs'],['dmg','#fD','Damage'],['rec','#fH','Teammate recovery points']]){v[k]=readNum(id);if(Number.isNaN(v[k]))return err(n+' has to be a whole number, 0 or more.')}
@@ -907,27 +964,27 @@ async function addShots(files,opt={}){
   }
   renderShots();readShots();
 }
-async function readOne(file,confirm,variant=0){
+async function readOne(file,confirm,variant=0,retain=false,recognize=inputs=>API.ocr(inputs)){
   const bmp=(typeof ImageBitmap!=='undefined'&&file instanceof ImageBitmap)?file:await createImageBitmap(file);
   try{
     const s=await MHURReader.prep(bmp,variant);
-    const [battle,support,title]=await API.ocr([s.battle,s.support,s.title]);
+    const [battle,support,title]=await recognize([s.battle,s.support,s.title]);
     const r=MHURReader.parse({battle,support,title});
     MHURReader.fillZeros(r,{battle:s.rows.battle.length,support:s.rows.support.length});
-    if(confirm)await MHURReader.verifyScores(bmp,s.rows,r,inputs=>API.ocr(inputs));
+    if(confirm)await MHURReader.verifyScores(bmp,s.rows,r,recognize,support);
     if(r.damage!=null&&(!r.dmgOk||r.dmgFixed)){
       // The damage number and its points didn't agree: look at that row again a few different ways.
       let row=r.battleLines===s.rows.battle.length?s.rows.battle[r.dmgLine]:null;
-      if(row==null)for(const i of s.rows.battle){const [t]=await API.ocr([await MHURReader.rowPng(bmp,'battle',i)]);if(/d\s*a\s*m/i.test(t)){row=i;break}}
+      if(row==null)for(const i of s.rows.battle){const [t]=await recognize([await MHURReader.rowPng(bmp,'battle',i)]);if(/d\s*a\s*m/i.test(t)){row=i;break}}
       if(row!=null){
-        const split=await API.ocr(await MHURReader.damageLooks(bmp,row));
+        const split=await recognize(await MHURReader.damageLooks(bmp,row));
         MHURReader.recheckDamage(r,[],split);
-        if(!r.dmgOk||r.dmgFixed)MHURReader.recheckDamage(r,await API.ocr(await MHURReader.rowLooks(bmp,row)),split);
+        if(!r.dmgOk||r.dmgFixed)MHURReader.recheckDamage(r,await recognize(await MHURReader.rowLooks(bmp,row)),split);
       }
     }
     if(confirm&&r.survLine!=null&&r.battleLines===s.rows.battle.length&&(!r.survOk||r.survFixed)){
       const row=s.rows.battle[r.survLine];
-      const texts=await API.ocr(await MHURReader.rowLooks(bmp,row));
+      const texts=await recognize(await MHURReader.rowLooks(bmp,row));
       const looks=texts.map(battle=>MHURReader.parse({battle:battle||'',support:'',title:''}));
       const exact=looks.filter(v=>v.survOk&&!v.survFixed&&v.survived>0&&v.survPoints===3*v.survived);
       if(exact.length&&exact.every(v=>v.survived===exact[0].survived)&&
@@ -941,12 +998,12 @@ async function readOne(file,confirm,variant=0){
       // the points on a row, take a few more looks at just that row.
       for(const [f,ok,line,list,n] of [['kos','kosOk','kosLine','battle',r.battleLines],['survived','survOk','survLine','battle',r.battleLines],['recovered','recOk','recLine','support',r.supportLines]]){
         if(f==='survived'||r[f]==null||r[ok]||r.zeroed?.includes(f)||r[line]==null||n!==s.rows[list].length)continue;
-        MHURReader.confirmRow(r,f,await API.ocr(await MHURReader.rowLooks(bmp,s.rows[list][r[line]],list)));
+        MHURReader.confirmRow(r,f,await recognize(await MHURReader.rowLooks(bmp,s.rows[list][r[line]],list)));
       }
     }
     r.rows=s.rows;
     return r;
-  }finally{bmp.close?.()}
+  }finally{if(!retain)bmp.close?.()}
 }
 const STAT={kos:'KOs',damage:'damage',recovered:'Teammate recovery points'};
 const FIXNOTE={damage:'damage number',kos:'K.O. number',recovered:'Teammate recovery points number',survived:'\u0000'};
@@ -1006,6 +1063,7 @@ async function readShots(){
       // Capture in sequence but independently of OCR. Release unread frames
       // on cancellation, stream changes, and timeouts.
       const pending=burst?ratingTail(live,myD,ctl.signal):null;
+      const burstOCR=burst?ratingOCR(inputs=>API.ocr(inputs)):null;
       const take=()=>burst?pending.then(frames=>frames.shift()):det.nextFrame(LOOK);
       let bmp=live,next=take(),kept=1;
       try{
@@ -1018,8 +1076,17 @@ async function readShots(){
           const need=Object.keys(OK).filter(f=>sureOf(f)==null);
           if(myD.labSource||res.length<2||!res.some(r=>r.mode)||need.some(f=>!rowAt[f])){
             if(kept<2){keepShot(bmp,myD);kept++}
-            const r=await readOne(bmp,true,burst?res.length%3:0);res.push(r);note(r);
-            if(burst&&D===myD){myD.ratingReads=res.length;labDraw()}
+            const r=burst?await readRatingFrame(bmp,res.length%3,burstOCR):await readOne(bmp,true);
+            if(burst&&bmp===live){
+              await pending;
+              if(myD.skipFirst&&myD.captured){
+                panels.length=0;
+                bmp=await next;next=bmp?take():null;
+                continue;
+              }
+            }
+            res.push(r);note(r);
+            if(burst&&D===myD){myD.ratingReads=res.length;myD.recheck=ratingIssue(res).split(':')[0];labDraw()}
           }else{
             if(!det.extra){det.extra=true;detLine()}
             try{
@@ -1027,14 +1094,15 @@ async function readShots(){
               need.forEach((f,i)=>{const t=texts[i]||'',r=MHURReader.parse(rowAt[f][0]==='battle'?{battle:t,support:'',title:''}:{battle:'',support:t,title:''});noteOne(f,r)});
             }finally{bmp.close?.()}
           }
-          if((burst?res.length>=RATING_FRAMES:allSure()||Date.now()-t0>=15000)||D!==myD||ctl.signal.aborted)break;
+          if((burst?res.length>=RATING_FRAMES&&!ratingIssue(res)&&panels.some(Boolean):allSure()||Date.now()-t0>=15000)||D!==myD||ctl.signal.aborted)break;
           bmp=await next;next=bmp?take():null;
         }
         if(burst&&window.labAllowCrop&&!myD.sharingStopped){
           let best=-1;
           for(const [i,r] of res.entries()){
             if(!panels[i])continue;
-            const score=Object.keys(OK).reduce((s,k)=>s+(r[k]===sureOf(k)?r[OK[k]]&&!r[FIX[k]]?3:1:0),0);
+            const score=Object.keys(OK).reduce((s,k)=>s+(r[k]===sureOf(k)?r[OK[k]]&&!r[FIX[k]]?3:1:0),0)
+              +(r.champion===ratingVote(res,'champion')?4:0)+(r.mode===ratingVote(res,'mode')?2:0);
             if(score>best){best=score;myD.labCrop=panels[i]}
           }
         }
@@ -1107,17 +1175,19 @@ async function readShots(){
     }else bits.push("Couldn't find the stats in that image. Use a full-screen screenshot of the results screen's Rating tab (Steam's F12 or Win+Print Screen), or type them in.");
     fillForm();
     st.className=got?'note':'mute';st.textContent=bits.join(' ');
-    if(myD.diag)noteGame(myD.diag,auto.autoSave===false?'manual':'review',{local:myD.id,rows:res,panel:!!myD.labCrop});
+    if(myD.diag)noteGame(myD.diag,auto.autoSave===false?'manual':'review',{local:myD.id,rows:res,panel:!!myD.labCrop,
+      captured:myD.captured,samplesSeen:myD.samples,captureMs:myD.captureMs,totalReadMs:myD.burstStart?Date.now()-myD.burstStart:undefined});
     if(myD.detect&&myD.openedByDetect){
       // Sure about everything: save quietly (no notification). Not sure: put it on the to-check
       // list, notify once and flash the taskbar icon. Either way, the game isn't interrupted.
-      const issueHint=myD.labSource&&ratingIssue(res);let reviewReason=issueHint?'Local only: '+issueHint:'';
-      if(auto.autoSave!==false&&D.char&&typeof D.win==='boolean'&&allSure()){
+      const issueHint=myD.unsettled?'Rating closed or changed before enough stable frames.':myD.labSource&&ratingIssue(res);let reviewReason=issueHint?'Local only: '+issueHint:'';
+      if(!myD.unsettled&&auto.autoSave!==false&&D.char&&typeof D.win==='boolean'&&allSure()){
         const p=D.labPick;
         const reason=!p||p.char!==D.char||auto.pickChar===false?'Local only: character unconfirmed.':
           !bOn()||auto.pickBuild===false||!(p.noTunings&&!D.build&&p.hud||p.build&&p.build===D.build&&buildOf(p.build)?.sp.length===2)?'Local only: both tuning slots must be confirmed.':
           !D.labCrop?'Local only: no verified result panels.':modeIssue(p,D.mode,directRows(res));
-        const proof=reason?{local:D.id,reason}:{local:D.id,char:p.char,build:p.build,noTunings:p.noTunings,rows:directRows(res),crop:D.labCrop,hud:p.hud,tier:p.tier,teamSize:p.queue?.size};
+        const proof=reason?{local:D.id,reason}:{local:D.id,char:p.char,build:p.build,noTunings:p.noTunings,rows:directRows(res),crop:D.labCrop,
+          hud:D.mode==='Ranked'&&p.tier&&p.badgeTier===p.tier&&p.badgeHud||p.hud,tier:p.tier,teamSize:p.queue?.size};
         const issue=reason||resultIssue(D,proof);
         const verified=!issue;
         const localVerified=!window.labAllowCrop&&res.filter(r=>r.dmgOk&&!r.dmgFixed&&r.damage===D.dmg).length>=2;
@@ -1358,7 +1428,7 @@ const blobBytes=async b=>new Uint8Array(await b.arrayBuffer());
 $('#shCopy').onclick=async()=>{
   if(!shareBlob)return;
   try{await API.copyImage(await blobBytes(shareBlob));toast('Card copied. Paste it into Discord, Reddit or anywhere.')}
-  catch(e){toast("Couldn't copy the card. Use Save image instead.")}
+  catch(e){toast("Couldn't copy the card ("+(e?.message||'error').replace(/^Error invoking remote method '[^']*': /,'')+"). Use Save image instead.")}
 };
 $('#shSave').onclick=async()=>{
   if(!shareBlob)return;const c=byId(heroId);
@@ -1390,6 +1460,7 @@ document.addEventListener('click',e=>{
   if(d.sel){ui.sel=d.sel;renderCareer();if(innerWidth<900)$('#det').scrollIntoView({behavior:'smooth',block:'start'});return}
   if(d.edit){const m=S.matches.find(x=>x.id===d.edit);if(m)openLog({...m,shotsN:m.shots||0});return}
   if(d.del)return delMatch(d.del);
+  if((d.win||d.fmode)&&!validEdit())return;
   if(d.win){D.win=d.win==='1';delete D.filled.win;syncForm();return fillForm()}
   if(d.fmode){D.mode=d.fmode;syncForm();return fillForm()}
   if(d.rmshot!=null){readCtl?.abort();D.shots.splice(+d.rmshot,1);return renderShots()}
@@ -1462,6 +1533,8 @@ function act(a){
   }
 }
 async function delMatch(id){
+  if((live.uploaded.has(id)||/^(Uploading|Upload pending|Local edits)/.test(labReceipt(id)))&&
+     !confirm('Delete this match and withdraw it from the community? Undo restores only your local copy.'))return;
   const m=S.matches.find(x=>x.id===id);if(!m)return;
   S.matches=S.matches.filter(x=>x.id!==id);render();
   toast('Match deleted',{label:'Undo',fn:()=>{S.matches=[...S.matches,m];render();persistMatch(m)}});
@@ -1471,13 +1544,13 @@ $('#whoChange').onclick=()=>openPicker(id=>{
     delete context.awaiting;labReset();resetHud();if(pk.ses)pk.ses.open=false;
     S.last=id;saveState();renderMatch();labDraw()
   });
-$('#fChange').onclick=()=>{syncForm();openPicker(id=>{if(!D)return;D.char=id;if(D.est&&!D.edit){const av=avgSecs(id);D.secs=Math.round(av.secs);D.note=estNote(av)}
+$('#fChange').onclick=()=>{if(!validEdit())return;syncForm();openPicker(id=>{if(!D)return;D.char=id;if(D.est&&!D.edit){const av=avgSecs(id);D.secs=Math.round(av.secs);D.note=estNote(av)}
   // A build belongs to one character: a new match takes the new character's current build.
   if(!D.edit)D.build=bOn()?curBuild(id):null;else if(buildOf(D.build)?.char!==id)D.build=null;
   fillForm()},'Which character was this match?')};
 $('#fBuild').onchange=e=>{
   if(!D)return;const v=e.target.value;
-  if(v==='+'){syncForm();e.target.value=D.build||'';openBuild({char:D.char,cb:id=>{if(D){D.build=id;fillForm()}}});return}
+  if(v==='+'){e.target.value=D.build||'';if(!validEdit())return;syncForm();openBuild({char:D.char,cb:id=>{if(D){D.build=id;fillForm()}}});return}
   D.build=v||null;$('#fBuildIc').innerHTML=bIcons(buildOf(D.build),54);
 };
 $('#fSave').onclick=()=>saveLog();
@@ -1633,7 +1706,7 @@ $('#impBtn').onclick=async()=>{
   toast(bits.join(', ')+(r.skipped?`. Skipped ${r.skipped} already here.`:'.'));
 };
 $('#dataBtn').onclick=()=>API.openData();
-API.info?.().then(i=>{if(i&&i.version)$('#verNum').textContent=i.version}).catch(()=>{});
+
 $('#updBtn').onclick=async()=>{
   if(!API.update)return toast("This copy can't check for updates.");
   const b=$('#updBtn');b.disabled=true;b.textContent='Checking…';
@@ -1728,7 +1801,7 @@ async function autoAct(a){
 const det={phase:'off',src:null,stream:null,cap:null,video:null,fast:null,viaDisplay:false,timer:null,findT:null,cpuT:null,busy:false,hits:0,miss:0,blank:0,cpu:null,msg:'',list:null,pending:null,lastSig:'',lastSigAt:0};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function detHtml(){
-  let h='<div class="detBox"><span class="fl" style="margin:0">Auto-detect results <span class="beta">Beta</span></span>';
+  let h='<div class="detBox"><span class="fl" style="margin:0">Auto-detect results </span>';
   if(!auto.detect){
     h+=`<p class="sm mute">No key to press: the tracker watches the game window and reads the Rating tab by itself when the results screen shows up. It looks at the game window once a second while the tracker is open (twice a second on the character select screen, and a few times a second for the moment it's reading the results screen), and reads frames locally. Community sharing includes public Battle and Support panel crops, which may be saved for retry.</p>
       <div class="row"><button class="btn" type="button" data-a="detOn">Try auto-detect</button></div>`;
@@ -1782,7 +1855,7 @@ async function detFind(){
     await API.cap.use(s.id);if(stale())return;
     // Electron's direct way in (no click needed, so it can restart when the game reopens); the newer way as a fallback.
     det.viaDisplay=false;
-    try{stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{mandatory:{chromeMediaSource:'desktop',chromeMediaSourceId:s.id,maxFrameRate:2}}})}
+    try{stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{mandatory:{chromeMediaSource:'desktop',chromeMediaSourceId:s.id,maxFrameRate:4}}})}
     catch(e){if(stale())return;stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:1,max:1}},audio:false});if(!stale())det.viaDisplay=true}
     if(stale()){stream.getTracks().forEach(t=>t.stop());return}
     det.stream=stream;
@@ -1807,7 +1880,7 @@ function detLoop(){
     const t0=Date.now();
     try{await detTick()}catch(e){console.warn('[detect]',e)}
     if(gen!==det.loop||!det.stream)return;
-    const gap=(det.pickFast?PICKLOOK:500)-(Date.now()-t0);
+    const gap=(det.pickFast?PICKLOOK:det.phase==='watching'&&live.game&&auto.results!==false&&(hud.active||context.pick||context.awaiting)?250:500)-(Date.now()-t0);
     det.timer=setTimeout(run,Math.max(40,gap));
   };
   det.timer=setTimeout(run,1000);
@@ -2018,11 +2091,11 @@ function eqApply(){
 const LOOK=100,RATING_FRAMES=5;
 // The Rating colour anchors can be in place before the Support rows.
 // Sample only row ink here; the score and label readers still vote separately.
-function supportLayout(frame){
+function supportLayout(frame,battle=false){
   const s=Math.min(frame.width/1920,frame.height/1080);
   const c=document.createElement('canvas');c.width=272;c.height=288;
   const g=c.getContext('2d',{willReadFrequently:true});
-  g.drawImage(frame,frame.width/2-202*s,frame.height/2-258*s,544*s,576*s,0,0,c.width,c.height);
+  g.drawImage(frame,frame.width/2-(battle?856:202)*s,frame.height/2-258*s,544*s,576*s,0,0,c.width,c.height);
   const px=g.getImageData(0,0,c.width,c.height).data;
   const profile=new Uint16Array(8*8);
   let rows=0;
@@ -2051,38 +2124,148 @@ function changedSupport(before,after){
   return false;
 }
 
-// Read the first frame immediately. While OCR runs, keep a bounded rolling
-// window of four more frames. Only extend capture for an unfinished panel.
+// Buffer a few extra frames independently of OCR. Prefer complete rows, not the
+// last frames of a transition. An empty blue Support panel is valid.
+function battleQuality(frame){
+  const c=document.createElement('canvas');c.width=256;c.height=288;
+  const g=c.getContext('2d',{willReadFrequently:true});
+  const s=Math.min(frame.width/1920,frame.height/1080);
+  g.drawImage(frame,frame.width/2-856*s,frame.height/2-258*s,512*s,576*s,0,0,256,288);
+  const px=g.getImageData(0,0,256,288).data;
+  let rows=0;
+  for(let i=0;i<8;i++){
+    let label=0,points=0,paper=0;
+    for(let y=36*i+11;y<36*i+25;y++)for(let x=0;x<248;x++){
+      const p=(y*256+x)*4;
+      if(px[p+1]>145&&px[p+2]>145)paper++;
+      if(Math.max(px[p],px[p+1],px[p+2])<110){
+        if(x<176)label++;else points++;
+      }
+    }
+    if(label>35&&points>30&&paper>1400)rows++;
+  }
+  return rows;
+}
 async function ratingTail(first,draft,signal){
   const frames=[],start=Date.now(),source=draft.labSource;
-  const active=()=>!signal.aborted&&D===draft;
+  draft.burstStart=start;
+  draft.captured=1;
+  const active=()=>!signal.aborted&&D===draft&&!draft.sharingStopped;
   const current=()=>active()&&source===det.src;
-  let previous=supportLayout(first),stable=0;
+  const sample=frame=>({battle:supportLayout(frame,true),support:supportLayout(frame),quality:battleQuality(frame)});
+  const changed=(a,b)=>changedSupport(a.battle,b.battle)||changedSupport(a.support,b.support);
+  let previous=sample(first),stableSince=start,candidate=null;
+  draft.skipFirst=!previous.quality;
+  draft.captureDone=false;
+  draft.unsettled=false;
+  draft.samples=1;
   try{
-    for(let i=0;i<12&&current();i++){
-      if(Date.now()-start>=1500)break;
-      const frame=await det.nextFrame(LOOK,i<2?1100:i<4?650:200);
+    for(let i=0;i<24&&current()&&Date.now()-start<2400;i++){
+      let frame=await det.nextFrame(LOOK,i<2?700:250);
       if(!frame)break;
-      if(!current()){frame.close();break}
-      frames.push(frame);
-      if(frames.length>=RATING_FRAMES)frames.shift().close();
-      const layout=supportLayout(frame);
-      if(changedSupport(previous,layout))stable=0;
-      previous=layout;
-      stable++;
-      draft.captured=frames.length+1;
-      labDraw();
-      if(stable>=4&&frames.length===RATING_FRAMES-1&&Date.now()-start>=850)break;
+      try{
+        if(!current())break;
+        draft.samples++;
+        const layout=sample(frame);
+        if(!layout.quality)continue;
+        // Stage a change until the next frame. If the old layout returns,
+        // discard the flash, not the whole buffer. An unresolved change
+        // at exit must still block automatic publication.
+        if(candidate&&!changed(previous,layout)){
+          candidate.frame.close();
+          candidate=null;
+        }
+        if(frame.width>1920){
+          const scaled=await createImageBitmap(frame,{resizeWidth:1920,resizeHeight:Math.round(frame.height*1920/frame.width),resizeQuality:'high'});
+          frame.close();frame=scaled;
+        }
+        if(changed(previous,layout)){
+          if(!candidate||changed(candidate.layout,layout)){
+            candidate?.frame.close();
+            candidate={frame,layout,at:Date.now()};
+            frame=null;
+            continue;
+          }
+          draft.skipFirst=true;
+          stableSince=candidate.at;
+          for(const f of frames.splice(0))f.frame.close();
+          frames.push({frame:candidate.frame,quality:candidate.layout.quality});
+          candidate=null;
+          previous=layout;
+        }
+        frames.push({frame,quality:layout.quality});
+        frame=null;
+        if(frames.length>(draft.skipFirst?10:9)){
+          const worst=frames.reduce((a,b)=>a.quality<=b.quality?a:b);
+          frames.splice(frames.indexOf(worst),1);
+          worst.frame.close();
+        }
+        draft.captured=frames.length+Number(!draft.skipFirst);
+        labDraw();
+        if(Date.now()-start>=1500&&Date.now()-stableSince>=400&&draft.captured>=5)break;
+      }finally{frame?.close?.()}
     }
   }catch{
-    // Keep usable frames if the stream ends during the burst.
+    // A closed game stops new captures, not analysis of frames we own.
   }finally{
     if(current())fastOff();
-    // A closed game window stops new captures, not OCR of frames we own.
-    if(active()){draft.captureDone=true;labDraw()}
-    else for(const f of frames.splice(0))f.close();
+    if(candidate){
+      for(const f of frames.splice(0))f.frame.close();
+      draft.skipFirst=true;
+      frames.push({frame:candidate.frame,quality:candidate.layout.quality});
+    }
+    if(active()){
+      draft.captured=frames.length+Number(!draft.skipFirst);
+      draft.unsettled=draft.captured<3||(draft.skipFirst&&draft.captured<4);
+      draft.captureMs=Date.now()-start;
+      draft.captureDone=true;labDraw();
+    }
+    else for(const f of frames.splice(0))f.frame.close();
   }
-  return frames;
+  frames.reverse().sort((a,b)=>b.quality-a.quality);
+  return frames.map(f=>f.frame);
+}
+
+// One cache per burst. Compare the complete PNG, never a fuzzy match or a
+// region ID: even a single changed digit must reach the reader again.
+function ratingOCR(recognize){
+  const cache=[];
+  return async inputs=>{
+    const result=inputs.map(()=>''),misses=[],positions=[];
+    inputs.forEach((bytes,i)=>{
+      if(!bytes?.length)return;
+      const hit=cache.find(item=>item.bytes.length===bytes.length&&bytes.every((v,j)=>v===item.bytes[j]));
+      if(hit)result[i]=hit.text;
+      else{misses.push(bytes);positions.push(i)}
+    });
+    if(misses.length){
+      const texts=await recognize(misses);
+      misses.forEach((bytes,j)=>{
+        const text=texts[j]||'';
+        result[positions[j]]=text;
+        if(text.trim()&&bytes.length<=131072){
+          if(cache.length>=48)cache.shift();
+          cache.push({bytes,text});
+        }
+      });
+    }
+    return result;
+  };
+}
+
+async function readRatingFrame(bmp,variant,ocr){
+  try{
+    let r=await readOne(bmp,true,variant,true,ocr);
+    if(r.damage==null||r.survived==null||r.champion==null){
+      const retry=await readOne(bmp,true,variant===0?2:0,true,ocr);
+      const fields=['mode','champion','damage','survived','kos','recovered'];
+      const consistent=fields.every(k=>r[k]==null||r.zeroed?.includes(k)||retry[k]===r[k]);
+      if(consistent&&retry.dmgOk&&retry.survOk&&!retry.dmgFixed&&!retry.survFixed&&retry.champion!=null){
+        r=retry;r.reread=true;
+      }
+    }
+    return r;
+  }finally{bmp.close()}
 }
 
 const SETTLE=1000; // the rows scroll into place for about a second after the panels show up
@@ -2116,7 +2299,11 @@ det.nextFrame=async(gap=LOOK,grace=GONE)=>{
   for(;;){
     if(!det.stream||gen!==det.loop)return null;
     const w=det.lookAt+gap-Date.now();if(w>0)await sleep(w);
-    if(!det.fast){const wait=det.lookAt+(det.viaDisplay?1000:500)-Date.now();if(wait>0)await sleep(wait)}
+    while(!det.fast&&gen===det.loop){
+      const wait=det.lookAt+(det.viaDisplay?1000:250)-Date.now();
+      if(wait<=0)break;
+      await sleep(det.viaDisplay?wait:Math.min(wait,30));
+    }
     if(gen!==det.loop)return null;const b=await grabLook();if(gen!==det.loop){b?.close?.();return null}det.lookAt=Date.now();if(!b)return null;
     const rating=MHURReader.isResults(b);if(rating.hit&&(rating.full||since&&Date.now()-since>=400))return b;
     b.close?.();gap=LOOK;
@@ -2169,7 +2356,7 @@ async function detRead(first){
 }
 document.addEventListener('change',e=>{if(e.target&&e.target.id==='detSave'){auto.autoSave=e.target.checked;saveAuto();renderMatch()}
   if(e.target&&e.target.id==='detChar'){auto.pickChar=e.target.checked;delete context.awaiting;labReset();resetHud();labDraw();if(pk.ses)pk.ses.open=false;saveAuto();renderMatch()}
-  if(e.target&&e.target.id==='detBuild'){auto.pickBuild=e.target.checked;delete context.awaiting;resetHud();context.empty=null;if(labPick){labPick.build=null;delete labPick.hud;delete labPick.noTunings}eq.gen++;labDraw();eq.done=false;eq.looks=0;saveAuto()}});
+  if(e.target&&e.target.id==='detBuild'){auto.pickBuild=e.target.checked;delete context.awaiting;resetHud();context.empty=null;if(labPick){labPick.build=null;delete labPick.hud;delete labPick.badgeHud;delete labPick.badgeTier;delete labPick.noTunings}eq.gen++;labDraw();eq.done=false;eq.looks=0;saveAuto()}});
 async function detAct(a){
   if(a==='detOn'){auto.detect=true;saveAuto();detStart();renderMatch()}
   else if(a==='detOff'){auto.detect=false;saveAuto();detStop();renderAuto();renderMatch()}
@@ -2367,7 +2554,7 @@ function modeIssue(p,mode,rows){
   return null;
 }
 function directRows(rows){
-  if(rows.length>=5)return rows;
+  if(rows.length>=5)return ratingIssue(rows)?clearPanels(rows):rows;
   // Ignore incomplete titles only if every observed value agrees. Corrected
   // numbers are excluded per field by the uploader, not per frame.
   const keys=['kos','damage','recovered','survived','mode','champion'];
@@ -2633,7 +2820,7 @@ function hudObserve(read){
     return;
   }
   if(labPick.noTunings&&icons.some(ic=>ic&&ic.err<42&&ic.gap>=7)){
-    delete labPick.noTunings;delete labPick.hud;context.empty=null;
+    delete labPick.noTunings;delete labPick.hud;delete labPick.badgeHud;delete labPick.badgeTier;context.empty=null;
   }
   if(!builds||!hud.slots.every(slot=>slot&&slot.n>=3&&now-slot.at<6500))return;
   const pair=hud.slots.map(slot=>slot.id);
@@ -2656,10 +2843,18 @@ async function hudTick(b){
   if(read?.face)read.tier=readTier(b,refs);
   hudObserve(read);
   const pick=context.pick;
-  if((!pick?.build&&!pick?.noTunings)||pick.hud||!window.labAllowCrop||auto.pickBuild===false||!bOn()||
+  if((!pick?.build&&!pick?.noTunings)||!window.labAllowCrop||auto.pickBuild===false||!bOn()||
     hud.spectating||!read?.face||det.src?.screen!==false||!/^\s*(mhur|my hero ultra rumble)\s*$/i.test(det.src.name))return;
-  const strip=await hudStrip(b,read,pick).catch(()=>null);
-  if(strip&&pick===context.pick&&window.labAllowCrop&&gen===labGeneration)pick.hud=strip;
+  const valid=()=>pick===context.pick&&window.labAllowCrop&&gen===labGeneration&&auto.pickBuild!==false&&bOn();
+  if(!pick.hud){
+    const strip=await hudStrip(b,read,pick).catch(()=>null);
+    if(!strip||!valid())return;
+    pick.hud=strip;
+  }
+  if(!read.tier||read.tier!==context.tier||pick.badgeTier===read.tier||read.face.conflict||
+     read.face.partial||read.face.id!==pick.char||read.face.err>=47||read.face.gap<=(read.face.err<38?5:9))return;
+  const ranked=await badgeStrip(b,pick.hud).catch(()=>null);
+  if(ranked&&valid()&&read.tier===context.tier){pick.badgeHud=ranked;pick.badgeTier=read.tier}
 }
 
 // Installed inside the app scope to use the same capture and OCR state as auto-save.
@@ -2710,8 +2905,13 @@ function labDraw(){
   if(auto.detect){
     state='wait';
     if(det.phase==='reading'||reading){
-      title=reading&&D.captureDone?'Results captured':'Reading results';
-      detail=reading&&D.labSource?(D.captureDone?'Checking numbers: '+(D.ratingReads||0)+'/'+(D.captured||1):'Capturing Battle and Support'):'Checking the Rating panel';
+      title=reading&&D.captureDone?(D.unsettled?'Checking partial results':'Results captured'):'Reading results';
+      detail='Checking the Rating panel';
+      if(reading&&D.labSource){
+        const checked=D.ratingReads||0;
+        const step=D.recheck?'Rechecking '+D.recheck.toLowerCase():'Checking stats';
+        detail=D.captureDone?step+' · '+checked+' of '+D.captured+' frames':'Waiting for stable rows · '+(D.captured||0)+' frames';
+      }
     }
     else if(!active){title='Looking for MHUR';detail=det.msg||'Waiting for game window'}
     else if(det.blank>=3){title='Blank window';detail='Try borderless mode';state='fault'}
@@ -2803,7 +3003,7 @@ function labSharing(s){
   labText('shareTitle',window.labAllowCrop?'Stats + panels':s.enabled?'Connecting':'Private');
   const message=s.message==='Published with result panels.'?'Previous upload complete':s.message;
   labText('labStatus',s.enabled&&live.result.startsWith('Local only:')?'This match needs review':s.pending?s.pending+' pending · '+message:s.enabled?message:'Local results only');
-  $('#labToggle').title='Public: stats and results panels. Moderators only: portrait and tuning crops.';
+  $('#labToggle').title='Public: stats and results panels. Moderators only: portrait, tunings, levels and rank badge.';
   labText('labToggle',s.enabled?'Stop sharing':'Share results');
   $('#labToggle').disabled=false;
   $('#labWithdraw').hidden=!s.connected;
@@ -2881,13 +3081,13 @@ function labInit(){
   $('#labToggle').onclick=async()=>{
     if(labBusy)return;
     const enabled=!live.status.enabled;
-    if(enabled&&!confirm('Share verified stats and result panels publicly, and portrait and tuning crops with moderators? Mods inside the crops may be visible.'))return;
+    if(enabled&&!confirm('Share verified stats and result panels publicly, and portrait, tuning levels and rank badge crops with moderators? Mods inside the crops may be visible.'))return;
     $('#labToggle').disabled=true;
     if(!enabled){
       window.labAllowCrop=false;
       if(D?.labSource){D.sharingStopped=true;delete D.labCrop}
       delete context.awaiting;
-      for(const pick of [labPick,context.pick,live.rating,D?.labPick])if(pick)delete pick.hud;
+      for(const pick of [labPick,context.pick,live.rating,D?.labPick])if(pick){delete pick.hud;delete pick.badgeHud;delete pick.badgeTier}
     }
     await labRefresh(()=>!enabled||live.status.connected?API.lab.configure({enabled}):API.lab.login());
     $('#labToggle').disabled=false;

@@ -195,7 +195,7 @@
         const alt=parse({battle:'',support:'',title:'',[list]:label});
         if(!alt[key+'Fixed']&&alt[field]===candidate.value)valid.add(candidate);
       });
-      if(valid.size||support&&r.zeroed?.includes(field)&&texts.every(t=>/^\s*(?:assist|k\W*o\W*assists|team items|phase|cheer)/i.test(t)))break;
+      if(valid.size||support&&r.zeroed?.includes(field)&&texts.every(otherSupport))break;
     }
     if(valid.size!==1)return;
     const [{points,value}]=valid;
@@ -205,7 +205,12 @@
     r.check=r.check.filter(k=>k!==key);
   }
 
-  async function verifyScores(img,rows,r,ocr){
+  // Never infer zero from an OCR omission. Only skip the expensive row
+  // retries if every visible Support line has a known, unrelated label.
+  function otherSupport(text){
+    return /^\s*(?:assist\b|k\W*o\W*assists\b|team\s+items\s+used\b|phase\s*\d+\b|cheer\s+on\b|civilians?\s+rescued\b)/i.test(text);
+  }
+  async function verifyScores(img,rows,r,ocr,supportText=''){
     r.scores={};
     for(const [field,key] of [['damage','dmg'],['kos','kos'],['survived','surv'],['recovered','rec']]){
       const support=field==='recovered',list=support?'support':'battle';
@@ -236,8 +241,30 @@
       if(field==='damage')r.notes=r.notes.filter(n=>n!==CONFETTI);
       r.check=r.check.filter(k=>k!==key);
     }
-    if(r.kosFixed||tooBig('kos',r.kos)||r.koLike||r.kos!=null&&!r.kosOk)
+    // Two KOs also score 2000. Require the label at two different scales.
+    if(r.champion===false){
+      for(const row of rows.battle){
+        if(readScore(img,row)!==2000)continue;
+        const labels=await ocr(await rowLooks(img,row));
+        if(labels.filter(t=>/^\s*champion\b/i.test(t)).length>=2){
+          r.champion=true;
+          break;
+        }
+      }
+    }
+    if(r.kosFixed||tooBig('kos',r.kos)||r.koLike||r.kos!=null&&!r.kosOk||r.zeroed?.includes('kos'))
       await retryStat(img,rows,r,ocr,'kos');
+    let supportLines=lines(supportText);
+    // If the panel OCR skipped a label, a second whole strip is often much
+    // cheaper than three passes over each separate row.
+    if(r.zeroed?.includes('recovered')&&rows.support.length>=3&&
+       (supportLines.length!==rows.support.length||!supportLines.every(otherSupport))){
+      const A=area(img.width,img.height),[start,end]=REF.support;
+      const labels=rows.support.map(i=>cut(img,A,start,end,REF.rows[i]-18,REF.rows[i]+18,true,1.5,86).c);
+      const [alt]=await ocr([await toPng(stack(labels))]);
+      supportLines=lines(alt);
+    }
+    if(r.zeroed?.includes('recovered')&&supportLines.length===rows.support.length&&supportLines.every(otherSupport))return;
     if(r.recovered==null||r.recFixed||!r.recOk||r.zeroed?.includes('recovered'))
       await retryStat(img,rows,r,ocr,'recovered');
   }
@@ -326,7 +353,7 @@
   // confetti hid: the last number on the row is the points.
   const POINTS = { kos: v => v * 1000, survived: v => v * 3, recovered: v => v };
   // (1.5.2) More than this in one match is a misread, never saved by itself (a glued "2386.2386" once
-  // saved 23,862,386 Teammates Recovered). Nick's real highs: 16,314 damage, 9,855 recovered.
+  // saved 23,862,386 Teammates Recovered).
   const LIMIT = { kos: 40, damage: 50000, recovered: 30000 };
   const tooBig = (f, v) => v != null && LIMIT[f] != null && v > LIMIT[f];
   // "23862386": a number and its points read as one (the dot or comma between them joined them)

@@ -17,6 +17,8 @@ function summary(rows){
   return rows.slice(0,10).map(r=>{
     const sample={mode:['Ranked','Unranked','Other'].includes(r.mode)?r.mode:'?',win:typeof r.champion==='boolean'?r.champion:'?'};
     if(Array.isArray(r.rows?.support))sample.supportRows=Math.min(8,r.rows.support.length);
+    if(Array.isArray(r.rows?.battle))sample.battleRows=Math.min(8,r.rows.battle.length);
+    if(r.reread===true)sample.reread=true;
     const points=r.dmgRead?.P;
     if(Number.isSafeInteger(points)&&points>=0&&points<=99999)sample.initialDamagePoints=points;
     for(const [name,prefix] of fields){
@@ -85,6 +87,10 @@ function create(dir,now=Date.now,version){
       for(const k of ['characterConfirmed','tuningsConfirmed','noTunings','panel'])if(typeof info[k]==='boolean')g[k]=info[k];
       if(['Ranked','Unranked','Other'].includes(info.mode))g.queue=info.mode;
       if(Array.isArray(info.rows)){g.reads=info.rows.length;g.samples=summary(info.rows)}
+      for(const k of ['captured','samplesSeen','captureMs','totalReadMs']){
+        const n=info[k];
+        if(Number.isSafeInteger(n)&&n>=0&&n<=(k==='captured'?10:k==='samplesSeen'?25:300000))g[k]=n;
+      }
       if(['stalled','blank','lost'].includes(info.stage))g.captureIssue=g.stage;
       persist();
     }catch{error=true}

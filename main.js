@@ -1,7 +1,7 @@
 // My Hero Ultra Rumble Tracker: desktop app (Electron main process).
-// Everything stays on this PC: matches and portraits are JSON files in the
+// Local career data and portraits are JSON files in the
 // app's data folder, and screenshots are read with on-device OCR.
-const { app, BrowserWindow, ipcMain, Notification, dialog, shell, clipboard, nativeImage, Menu, desktopCapturer, session, net } = require('electron');
+const { app, BrowserWindow, ipcMain: rawIPC, Notification, dialog, shell, clipboard, ClipboardItem, Menu, desktopCapturer, session, net } = require('electron');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
@@ -9,12 +9,14 @@ const fsp = fs.promises;
 const { execFile, spawn } = require('child_process');
 const ocr = require('./ocr');
 const { createUpdater } = require('./updater');
+const policy=require('./desktop-policy.cjs');
+const ipcMain=policy.guard(rawIPC,()=>win);
 
 const MHUR_STEAM_APPID = '1607250';
-const ICON = path.join(__dirname, 'build', 'icon.png');
+const ICON = path.join(__dirname, 'build', 'icon.ico');
 
 if (!app.requestSingleInstanceLock()) { app.quit(); return }
-if (app.isPackaged) app.setAppUserModelId('community.mhur.tracker');
+if (app.isPackaged) app.setAppUserModelId('com.mhurtracker.app');
 
 let win = null;
 const userDir = () => app.getPath('userData');
@@ -28,11 +30,10 @@ function createWindow() {
     autoHideMenuBar: true, show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false, spellcheck: false, backgroundThrottling: false }
   });
+  policy.protect(win,shell);
+  if(app.isPackaged)policy.taskbar(win,ICON);
   win.loadFile(path.join(__dirname, 'app', 'index.html'));
-  require('./tray.cjs').install(require('electron'),win,ICON,focusWin);
-  // Links open in the normal browser; the app window never navigates away.
-  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' } });
-  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file:')) { e.preventDefault(); if (/^https?:\/\//.test(url)) shell.openExternal(url) } });
+  require('./tray.cjs').install(require('electron'),win,ICON,focusWin,ipcMain);
   win.on('focus', () => win.flashFrame(false));
   win.on('closed', () => { win = null });
 }
@@ -142,6 +143,7 @@ async function poll() {
 ipcMain.handle('shots:watch', async (e, dir) => {
   if (watch) { clearInterval(watch.timer); watch = null }
   if (!dir) { sendState(); return null }
+  if(typeof dir!=='string'||!(/^[A-Za-z]:[\\/]/.test(dir)))throw Error('Choose a local folder');
   dir = path.resolve(dir);
   const list = await listImages(dir);
   watch = { dir, known: new Set(list || []), busy: false, missing: list === null };
@@ -166,7 +168,7 @@ ipcMain.handle('shots:windows', () => {
 function regSteamPath() {
   return new Promise(ok => {
     if (process.platform !== 'win32') return ok(null);
-    execFile('reg', ['query', 'HKCU\\Software\\Valve\\Steam', '/v', 'SteamPath'], { windowsHide: true }, (err, out) => {
+    execFile(path.join(process.env.SystemRoot,'System32','reg.exe'), ['query', 'HKCU\\Software\\Valve\\Steam', '/v', 'SteamPath'], { windowsHide: true }, (err, out) => {
       const m = !err && String(out).match(/SteamPath\s+REG_SZ\s+(.+)/); ok(m ? path.normalize(m[1].trim()) : null);
     });
   });
@@ -221,14 +223,14 @@ ipcMain.handle('app:cpu', () => {
 /* ---------------- reading screenshots ---------------- */
 ipcMain.handle('ocr:read', (e, imgs) => ocr.read(path.join(userDir(), 'ocr'), Array.isArray(imgs) ? imgs.slice(0, 12) : []));
 
-/* ---------------- files + clipboard ---------------- */
+const savedFiles=new Set();
 ipcMain.handle('file:save', async (e, o) => {
   const name = String(o && o.name || 'file').replace(/[\\/:*?"<>|]+/g, '-');
   const where = /\.(png|jpe?g)$/i.test(name) ? 'pictures' : 'documents';
   const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath(where), name), filters: o.filters || [] });
   if (r.canceled || !r.filePath) return null;
   await fsp.writeFile(r.filePath, typeof o.data === 'string' ? o.data : Buffer.from(o.data));
-  return r.filePath;
+  savedFiles.add(r.filePath);return r.filePath;
 });
 ipcMain.handle('file:open', async (e, o) => {
   const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: (o && o.filters) || [] });
@@ -237,8 +239,8 @@ ipcMain.handle('file:open', async (e, o) => {
   if (st.size > 300 * 1024 * 1024) throw new Error('too big');
   return { name: path.basename(f), text: await fsp.readFile(f, 'utf8') };
 });
-ipcMain.handle('file:show', (e, f) => { if (typeof f === 'string') shell.showItemInFolder(f) });
-ipcMain.handle('clip:image', (e, png) => { clipboard.writeImage(nativeImage.createFromBuffer(Buffer.from(png))); return true });
+ipcMain.handle('file:show', (e, f) => { if (savedFiles.has(f)) shell.showItemInFolder(f) });
+ipcMain.handle('clip:image', (e, png) => { return clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], {type:'image/png'}) })]).then(()=>true) });
 ipcMain.handle('clip:text', (e, t) => { clipboard.writeText(String(t)); return true });
 ipcMain.handle('app:info', () => ({ version: app.getVersion(), dataDir: dataDir() }));
 ipcMain.handle('app:openData', () => shell.openPath(dataDir()));
@@ -306,6 +308,7 @@ app.whenReady().then(() => {
   buildMenu();
   session.defaultSession.setDisplayMediaRequestHandler(async (req, cb) => {
     try {
+      if(!policy.trusted(win,req.frame)||req.audioRequested)return cb({});
       const s = capId && (await desktopCapturer.getSources({ types: ['window', 'screen'], thumbnailSize: { width: 0, height: 0 } })).find(x => x.id === capId);
       if (s) cb({ video: s }); else cb({});
     } catch (e) { cb({}) }

@@ -1,5 +1,5 @@
 const fs=require('node:fs'),path=require('node:path');
-function install({app,ipcMain,Menu,Tray,shell,nativeImage,Notification},win,icon,show){
+function install({app,Menu,Tray,shell,nativeImage,Notification,ipcMain:raw},win,icon,show,ipcMain=raw){
   const file=path.join(app.getPath('userData'),'desktop-preferences.json');
   const login={path:process.execPath,args:['--tray'],name:'MHUR Tracker Community'};
   const canStart=app.isPackaged&&process.platform==='win32';

@@ -3,13 +3,13 @@
 const path = require('path');
 const fs = require('fs');
 
-let workerP = null;
+
 
 function bundledLang() {
   try {
     const dir = path.join(path.dirname(require.resolve('@tesseract.js-data/eng/package.json')), '4.0.0_best_int');
     if (fs.existsSync(path.join(dir, 'eng.traineddata.gz'))) return dir;
-  } catch (e) { /* not installed: tesseract.js downloads it once instead */ }
+  } catch (e) { }
   return null;
 }
 
@@ -18,38 +18,67 @@ async function make(cachePath) {
   fs.mkdirSync(cachePath, { recursive: true });
   const base = { cachePath, errorHandler: e => console.error('[ocr]', e) };
   const local = bundledLang();
-  let w;
-  try { w = await createWorker('eng', 1, local ? { ...base, langPath: local } : base) }
-  catch (e) {
-    if (!local) throw e;
-    console.warn('[ocr] bundled language data failed, downloading instead:', e && e.message);
-    w = await createWorker('eng', 1, base);
-  }
+  if(!local)throw Error('Missing OCR language pack. Extract the full tracker archive.');
+  const w=await createWorker('eng',1,{...base,langPath:local,cacheMethod:'none'});
   await w.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
   return w;
 }
 
-function worker(cachePath) {
-  if (!workerP) workerP = make(cachePath).catch(e => { workerP = null; throw e });
-  return workerP;
-}
+// Preserve input order even if Support finishes before Battle. Only start a
+// second engine for multi-strip reads on PCs with CPU and memory to spare.
+const os=require('node:os');
+const parallel=os.availableParallelism()>=6&&os.totalmem()>=7.75*1024**3;
+const workers=[];
+let queue=Promise.resolve(),retryAfter=0;
 
-// images: array of PNG bytes (or null). Returns one string per image.
-async function read(cachePath, images) {
-  const w = await worker(cachePath);
-  const out = [];
-  for (const img of images) {
-    if (!img || !img.length) { out.push(''); continue }
-    const { data } = await w.recognize(Buffer.from(img));
-    out.push((data && data.text) || '');
+function worker(cachePath,slot){
+  return workers[slot]??=make(cachePath).catch(err=>{
+    workers[slot]=null;
+    throw err;
+  });
+}
+async function warm(cachePath){
+  try{await worker(cachePath,0);return true}catch{return false}
+}
+async function batch(cachePath,images){
+  const result=images.map(()=>'');
+  const jobs=images.flatMap((img,i)=>img?.length?[i]:[]);
+  if(!jobs.length)return result;
+  const primary=await worker(cachePath,0);
+  async function consume(engine){
+    while(jobs.length){
+      const i=jobs.shift();
+      try{
+        const {data}=await engine.recognize(Buffer.from(images[i]));
+        result[i]=data?.text||'';
+      }catch(err){
+        if(engine===primary)throw err;
+        jobs.unshift(i);
+        throw err;
+      }
+    }
   }
-  return out;
+  const useSecond=parallel&&jobs.length>1&&Date.now()>=retryAfter&&os.freemem()>768*1024**2;
+  const first=consume(primary);
+  if(!useSecond){await first;return result}
+  const second=worker(cachePath,1).then(consume);
+  const [a,b]=await Promise.allSettled([first,second]);
+  if(b.status==='rejected'){
+    retryAfter=Date.now()+60000;
+    const failed=workers[1];workers[1]=null;
+    try{await (await failed)?.terminate()}catch{}
+  }
+  if(a.status==='rejected')throw a.reason;
+  if(jobs.length)await consume(primary);
+  return result;
 }
-
-async function stop() {
-  if (!workerP) return;
-  try { (await workerP).terminate() } catch (e) { }
-  workerP = null;
+function read(cachePath,images){
+  const work=queue.then(()=>batch(cachePath,images));
+  queue=work.catch(()=>{});
+  return work;
 }
-
-module.exports = { read, warm: c => worker(c).then(() => true, () => false), stop };
+async function stop(){
+  await queue;
+  await Promise.allSettled(workers.splice(0).map(async w=>(await w)?.terminate()));
+}
+module.exports = { read, warm, stop };

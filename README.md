@@ -16,6 +16,7 @@ Free · No account · By NiKNaK and LFJ · Unofficial fan tool
 
 ## Contents
 
+- [What's new in 1.6.1](#whats-new-in-161)
 - [What's new in 1.6.0](#whats-new-in-160)
 - [What it does](#what-it-does)
 - [Download and install](#download-and-install)
@@ -33,6 +34,20 @@ Free · No account · By NiKNaK and LFJ · Unofficial fan tool
 - [Building it yourself](#building-it-yourself)
 - [Credits and license](#credits-and-license)
 - [Older versions: what's new](#whats-new-in-152)
+
+## What's new in 1.6.1
+
+Made together with LFJ.
+
+- **Steadier reading of the results screen:** when the Rating tab shows up, the tracker now watches both panels for about a second and a half (a bit longer if they're still moving) and only trusts what it sees once they stop changing. A single glitchy frame is ignored. If its first reads don't agree, it keeps reading until they do, and if they never do, the match goes to your to-check list instead of being guessed.
+- **Fewer wrong numbers:** K.O.s are double-checked by their label (2 K.O.s and some other rows both give 2,000 points), hard-to-read Teammates Recovered rows get extra tries, and a row the tracker missed is never counted as 0.
+- **Faster:** it doesn't read the exact same picture twice, and it reads up to two pictures at a time.
+- **Edit a match without touching the website:** editing a shared match now changes only your own copy, and the website keeps the original result. Deleting a shared match still takes it off the website.
+- **Copy image works:** on the share stats card, **Copy image** always said "Couldn't copy the card" (since 1.5.0). It now copies the card, so you can paste it straight into Discord, Reddit or anywhere. If copying ever fails, the message says why. Thanks to SunnyDust in the Discord for reporting it!
+- **Safer:** the app only accepts commands from its own window, and only opens a short list of links (the stats website and UltraRumble.com).
+- **What moderators see:** moderators can now also see a crop of your levels (they already saw your portrait, tuning icons and rank badge).
+
+**Updating:** like every update since 1.3.1, it installs by itself. Your stats, builds and portraits are kept.
 
 ## What's new in 1.6.0
 
@@ -153,8 +168,8 @@ Rankings account for how many matches a character has, so two lucky wins can't p
 - **It's on by default.** The tracker connects to the website by itself. You don't need an account, and nothing about you (no name, no Steam account) is sent: each install gets an anonymous ID.
 - **Only fully confirmed matches are shared.** The tracker has to have confirmed your character and both special tunings during the match, and its looks at the Rating tab have to agree on every number. Anything else stays on your PC, and the tracker tells you why ("Local only: …").
 - **What's public:** the match's stats (character, battle style, special tunings, win or loss, KOs, damage, Teammates Recovered, time survived, mode and rank) and a picture of just the BATTLE and SUPPORT panels, which helps check the numbers are real.
-- **What only moderators see:** small crops of your in-game portrait, your two tuning icons and your rank badge. Mods inside those crops may be visible to moderators.
-- **Changing your mind:** click **Stop sharing** at the top of the Tracker tab to stop, or **Withdraw all shared matches** in Tracking settings to take back everything you've shared. **Editing or deleting** a shared match on your PC removes it from the website too, so edited numbers are never shared.
+- **What only moderators see:** small crops of your in-game portrait, your two tuning icons, your levels and your rank badge. Mods inside those crops may be visible to moderators.
+- **Changing your mind:** click **Stop sharing** at the top of the Tracker tab to stop, or **Withdraw all shared matches** in Tracking settings to take back everything you've shared. **Deleting** a shared match on your PC removes it from the website too. **Editing** one only changes your own copy: the website keeps the original result, so edited numbers are never shared.
 - Panels on the website expire after 14 days (or once 500 newer ones arrive).
 
 > If the tracker can't properly see your character or your stats, because of a mod, an overlay or anything else, those matches stay on your PC and aren't shared. Let us know in the [Discord](https://discord.gg/9FhGVJVMa) if that happens to you, or if you'd like something changed.
@@ -199,7 +214,7 @@ There's no chatbot involved. The reading all happens on your PC:
 2. **On the character select screen,** it reads the role, battle style and name, and the special tunings in the Equipped box. Back in the lobby, it checks your player card to see whether you actually picked that character.
 3. **During the match,** it checks your portrait and your two special tuning icons in the corner of the screen, and your rank badge. That confirms your character and build even if character select was missed, and it notices when you're spectating.
 4. **It spots the results screen** by 8 color spots that only the Rating tab has. If your game's colors are shifted (HDR, brightness, gamma, a color filter or mod), it works out the shift from those spots and undoes it before reading (since 1.5.2).
-5. **When it finds the Rating tab,** it keeps a few pictures until the SUPPORT panel stops changing (about a second), then reads them. It only saves by itself when its looks agree and every number matches its points. Anything it can't confirm goes to the to-check list instead. Reading the results screen by itself can be switched off with **Auto screenshots (temporary Rating frames)** in Tracking settings; it's on by default.
+5. **When it finds the Rating tab,** it watches both panels for about a second and a half (longer if they're still changing) and only reads the pictures from after they've stopped changing. It only saves by itself when its looks agree and every number matches its points. Anything it can't confirm goes to the to-check list instead. Reading the results screen by itself can be switched off with **Auto screenshots (temporary Rating frames)** in Tracking settings; it's on by default.
 6. **It reads each match once.** It doesn't look for new results until the results screen has been gone for a few seconds, and it skips results that match a match you already have.
 
 ## What it tracks
@@ -235,7 +250,7 @@ From those, each character gets time played, average time survived, matches, cha
 
 - The tracker never touches the game: no memory reading, no game files, no game network traffic, no overlay or injection.
 - It only looks at what's already on your screen, and only while it's running: the character select screen, the lobby, the corner of the screen during matches (your portrait, special tunings and rank badge) and the results screen. Those pictures stay in memory for a moment and are never saved.
-- **Community sharing is on by default.** Fully confirmed matches are sent to the community website with a picture of the BATTLE and SUPPORT panels, and moderators also see small crops of your portrait, tunings and rank badge. No name or account is sent. Stop sharing or withdraw everything any time (see [Community stats and sharing](#community-stats-and-sharing)).
+- **Community sharing is on by default.** Fully confirmed matches are sent to the community website with a picture of the BATTLE and SUPPORT panels, and moderators also see small crops of your portrait, tunings, levels and rank badge. No name or account is sent. Stop sharing or withdraw everything any time (see [Community stats and sharing](#community-stats-and-sharing)).
 - Besides sharing, it goes online to check GitHub for a new version (a few seconds after it opens, then every 6 hours) and to download the character list. Turn off updates with **File > Update automatically**.
 - **Manual imports** (screenshots you paste, drop or choose, and F12) are read on your PC and never uploaded.
 - It doesn't give you any information during a match. It only records what the screen already showed you.
@@ -282,7 +297,7 @@ The Steam overlay has to be on: Steam > Settings > In Game > Enable the Steam Ov
 Make sure the screenshot is full screen, on the **Rating** tab, with the game in English.
 
 **A number came out wrong.**
-Fix it before you click Save, or use **Edit** on the match later (if it was shared, editing takes it off the website). If it happens a lot on your setup, please send the screenshot so the reader can be improved.
+Fix it before you click Save, or use **Edit** on the match later (if it was shared, your edit stays on your PC and the website keeps the original; delete the match to take it off the website). If it happens a lot on your setup, please send the screenshot so the reader can be improved.
 
 **My antivirus flagged the installer.**
 New apps that aren't code-signed sometimes get flagged. All the code is in this repo if you want to check it, or build it yourself (see below).
@@ -318,9 +333,10 @@ You only need this if you want to change the code. To just use the app, download
 |---|---|
 | `main.js` | The app shell: window, saving files, notifications, watching the screenshots folder, finding the game window, running OCR, updates |
 | `preload.js` | The small, fixed set of things the app window is allowed to ask for |
+| `desktop-policy.cjs` | Makes sure only the tracker's own window can ask for anything, and which links it may open |
 | `ocr.js` | Runs Tesseract on the cleaned-up screenshot rows |
 | `updater.js` | Checks GitHub for new versions and installs them |
-| `community.cjs` | Community sharing: sends confirmed matches to the website, withdraws edited or deleted ones |
+| `community.cjs` | Community sharing: sends confirmed matches to the website, withdraws deleted ones (edits stay on your PC) |
 | `roster.cjs` | Downloads the character list and its pictures from the website |
 | `tray.cjs` | The tray icon, starting with Windows and keeping the tracker running |
 | `diagnostics.cjs` | The local diagnostics log |

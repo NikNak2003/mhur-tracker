@@ -23,6 +23,33 @@ function ratingCounts(rows,k){
   }
   return counts;
 }
+// Only after the buffer runs out: unreadable frames can abstain, not disagree.
+// Require at least three complete, point-checked panels and a consistent layout.
+function clearPanels(rows){
+  if(rows.length<5||rows.length>10)return rows;
+  const keys=['mode','champion','damage','kos','survived','recovered'];
+  const clean=rows.filter(r=>['Ranked','Unranked'].includes(r.mode)&&typeof r.champion==='boolean'&&
+    r.dmgOk&&!r.dmgFixed&&r.survOk&&!r.survFixed&&!r.survFromPts&&r.kosOk&&!r.kosFixed&&r.recOk&&!r.recFixed&&
+    r.damage>0&&r.survived>0&&r.survPoints===r.survived*3&&
+    (r.dmgRead?.P===Math.floor(r.damage*1.5)||r.scores?.damage===Math.floor(r.damage*1.5))&&
+    r.rows?.battle?.length>=2&&Array.isArray(r.rows?.support)&&
+    r.battleLines===r.rows.battle.length&&r.supportLines===r.rows.support.length);
+  if(clean.length<3||clean.length===rows.length||rows.length-clean.length>2)return rows;
+  const ref=clean[0],layout=JSON.stringify(ref.rows);
+  if(clean.some(r=>JSON.stringify(r.rows)!==layout))return rows;
+  const expected={damage:Math.floor(ref.damage*1.5),survived:ref.survived*3,kos:ref.kos*1000,recovered:ref.recovered};
+  for(const r of rows){
+    if(keys.some(k=>r[k]!=null&&r[k]!==ref[k]))return rows;
+    if(Object.keys(expected).some(k=>r.scores?.[k]!=null&&r.scores[k]!==expected[k]))return rows;
+    if(r.dmgRead?.P!=null&&r.dmgRead.P!==expected.damage)return rows;
+    if(r.survPoints!=null&&r.survPoints!==expected.survived)return rows;
+  }
+  for(const key of ['damage','survived','kos','recovered']){
+    if(ref[key]===0&&clean.every(r=>r.zeroed?.includes(key)))continue;
+    if(clean.filter(r=>r.scores?.[key]===expected[key]).length<2)return rows;
+  }
+  return clean;
+}
 function ratingVote(rows,k){
   if(rows.length<5||rows.length>10)return null;
   for(const [v,n] of ratingCounts(rows,k))if(n*5>=rows.length*4)return v;
@@ -138,10 +165,10 @@ function uploader(dir,send,vault,diagnostics){
     let pending=0;
     for(const item of Object.values(state.items)){
       if(item.action)pending++;
-      else uploaded.push(item.local);
+      else if(!item.edited)uploaded.push(item.local);
       receipts[item.local]=item.action==='DELETE'?'Withdrawal pending':
         item.action==='POST'?(retryAt>Date.now()?'Upload pending · '+state.message:'Uploading to community...'):
-        'Uploaded to community';
+        item.edited?'Local edits · original uploaded':'Uploaded to community';
     }
     return {origin,uploaded,enabled:state.enabled,images:state.images,connected:!!state.account,
       message:state.message,pending,receipts};
@@ -169,8 +196,12 @@ function uploader(dir,send,vault,diagnostics){
     for(const item of Object.values(state.items)){
       if(item.action==='DELETE')continue;
       const m=rows.get(item.local);
-      if(!m||fields(m)!==item.snapshot){
+      // Never turn an edit into a withdrawal or replace the captured payload.
+      if(!m){
         item.action='DELETE';item.body={id:item.body.id};delete item.image;delete item.hud;delete item.hudId;changed=true;
+      }else{
+        const edited=fields(m)!==item.snapshot;
+        if(!!item.edited!==edited){item.edited=edited;changed=true;}
       }
     }
     if(proof&&state.enabled&&state.account){
@@ -315,4 +346,4 @@ function install(dir,ipcMain,_vault,readMatches,diagnostics){
   ipcMain.handle('lab:withdraw',()=>{api.reconcile([]);flush();return api.status()});
   return (matches,proof)=>{api.reconcile(matches,proof);flush();return status()};
 }
-module.exports={install,uploader,event,version,resultIssue,ratingVote,ratingCounts,ratingIssue};
+module.exports={install,uploader,event,version,resultIssue,ratingVote,ratingCounts,ratingIssue,clearPanels};
