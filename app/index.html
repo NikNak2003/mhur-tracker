@@ -38,6 +38,7 @@ input[type=text],input[type=number],input[type=search],select,textarea{min-heigh
 </style>
 <link rel="stylesheet" href="live.css"></head>
 <body>
+<div id="upd" class="upd" role="status" hidden></div>
 
 <div class="sfx" aria-hidden="true" id="sfx"></div>
 <header class="band top">
@@ -89,7 +90,7 @@ main>.band:last-child{padding-bottom:clamp(28px,4vw,52px)}
   <div class="topr"><span id="saveStatus" class="sm mute">Loading your stats…</span><span id="deskBox"></span><a id="communitySite" href="https://mhur-tracker.rumble-stats.workers.dev/" target="_blank" rel="noopener noreferrer">Open stats website &#8599;</a></div>
 </div>
 <div class="wrap"><nav class="tabs" aria-label="Views"><a href="#tracker" data-view="home">Tracker</a><a href="#heroes" data-view="heroes">Characters</a></nav></div>
-<div class="wrap"><div id="upd" class="upd" role="status" hidden></div></div>
+
 </header><section id="liveBar" class="band" aria-label="Live tracking">
  <div class="wrap">
   <div class="signals">
@@ -98,6 +99,7 @@ main>.band:last-child{padding-bottom:clamp(28px,4vw,52px)}
    <div><small id="tuneLabel">Special tunings</small><div id="tuneStatus"></div></div>
    <div><small id="shareLabel">Community</small><strong id="shareTitle">Checking</strong><span id="labStatus" role="status"></span></div>
   </div>
+  <div id="liveCounters" hidden></div>
   <div class="liveActions">
    <button id="trackToggle" class="btn pri" type="button" disabled>Start tracking</button>
    <button id="labToggle" class="btn" type="button" disabled>Share results</button>
@@ -106,6 +108,7 @@ main>.band:last-child{padding-bottom:clamp(28px,4vw,52px)}
   </div>
   <details class="livePrefs">
    <summary>Tracking settings</summary>
+   <label><input id="shareMinutes" type="checkbox"> Share damage and KO timelines, minute samples, observed deaths and revives</label>
    <p>Result panels are public. Only moderators can see in-game crops of your portrait, tuning icons, levels and rank badge. Mods in those crops may be visible.</p>
    <div class="liveActions" id="seasonTools" hidden>
     <b>Season roster</b><span id="seasonNote" role="status"></span>
@@ -239,12 +242,14 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
   </div>
   <div class="tot" id="tot"></div>
   <div class="roles" id="roles" aria-hidden="true"></div>
-  <div class="rleg" id="rleg"></div>
+  <div class="rleg" id="rleg"></div><div id="careerPhases"></div>
   <div class="board">
     <div>
       <div class="bhead"><h3>Your billboard</h3>
         <label class="sm mute">Rank by <select id="sortSel">
-          <option value="time">Time played</option><option value="surv">Time survived per match</option><option value="n">Matches</option><option value="wins">Wins</option><option value="wr">Win rate</option><option value="kos">KOs per match</option><option value="dmg">Damage per match</option><option value="rec">Teammate recovery points per match</option>
+          <option value="deaths">Most observed deaths</option><option value="avgDeaths">Deaths per match</option><option value="revives">Most revives</option>
+          <option value="early">Early damage/min</option><option value="mid">Mid damage/min</option><option value="late">Late damage/min</option>
+          <option value="time" selected>Time played</option><option value="surv">Time survived per match</option><option value="n">Matches</option><option value="wins">Wins</option><option value="wr">Win rate</option><option value="kos">KOs per match</option><option value="dmg">Damage per match</option><option value="rec">Teammate recovery points per match</option>
         </select></label></div>
       <ol class="bl" id="bl"></ol>
     </div>
@@ -423,7 +428,8 @@ details.add summary{cursor:pointer;color:var(--acc);font-weight:600;min-height:3
   <div class="dh"><h2 id="logH">Log match</h2><button class="x" type="button" data-close="logOv" aria-label="Close">×</button></div>
   <p class="sm mute" id="localEditNote" hidden>Edits stay on this PC. The original community result cannot be changed.</p><div class="lf">
     <div><span class="fl">Character</span><div class="who"><span id="fPt"></span><b id="fChar">Pick a character</b><span id="fRole"></span><button class="link" type="button" id="fChange">Change</button></div></div>
-        <div id="shotBox"><span class="fl">Screenshot</span><div class="shots" id="fShots"></div><p id="fRead" class="mute"></p></div>
+        <section id="reviewGraph" hidden></section>
+    <div id="shotBox"><span class="fl">Screenshot</span><div class="shots" id="fShots"></div><p id="fRead" class="mute"></p></div>
     <div><span class="fl">Result</span><div class="res" id="fRes" role="group" aria-label="Result"></div></div>
     <div class="nums">
       <label><span class="fl">KOs</span><input type="text" inputmode="numeric" id="fK"></label>
@@ -434,6 +440,7 @@ details.add summary{cursor:pointer;color:var(--acc);font-weight:600;min-height:3
       <div><span class="fl">Match time</span><div class="tm"><input type="number" min="0" max="180" id="fMin" aria-label="Minutes"><span>min</span><input type="number" min="0" max="59" id="fSec" aria-label="Seconds"><span>sec</span></div></div>
       <div><span class="fl">Mode</span><div class="seg" id="fMode" role="group" aria-label="Mode"></div></div>
     </div>
+    <div id="finalAssists" class="mute"></div>
     <div id="fBuildBox" hidden><label for="fBuild" class="fl">Build (your two special tunings)</label><div class="who"><span id="fBuildIc"></span><select id="fBuild" style="flex:1 1 260px;width:auto"></select></div></div>
     <p id="fNote" class="note"></p>
     <p id="fErr" class="err" role="alert"></p>

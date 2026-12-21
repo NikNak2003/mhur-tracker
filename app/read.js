@@ -14,6 +14,55 @@
   const DARK = 100;      // a pixel is "text" when its brightest channel is under this
   const OUT = 2;         // strips come out at twice the 1080p size
 
+  // Some window captures lose a thin strip at the right or bottom. Fit the
+  // two panel edges and their seam, not a 16:9 box centred on the remaining pixels.
+  const ratingAreas=new WeakMap();
+  function ratingArea(img){
+    const {width:w,height:h}=img;
+    const normal=area(w,h),delta=Math.abs(w/h-16/9);
+    if(delta<=.009)return normal;
+    if(delta>.05||w<1280||h<700)return null;
+    if(ratingAreas.has(img))return ratingAreas.get(img);
+    ratingAreas.set(img,null);
+    const c=document.createElement('canvas');
+    c.width=w;c.height=32;
+    const g=c.getContext('2d',{willReadFrequently:true});
+    g.drawImage(img,0,h*.30,w,h*.42,0,0,w,32);
+    const px=g.getImageData(0,0,w,32).data;
+    function edge(from,to,channel,step){
+      for(let x=Math.round(from*w);step*(to*w-x)>0;x+=step){
+        let hits=0;
+        for(let y=0;y<32;y++){
+          const p=(y*w+x)*4;
+          if(channel===0&&px[p]-px[p+1]<=75)continue; // Yellow page border
+          if(px[p+channel]>140&&px[p+channel]-px[p+2-channel]>45)hits++;
+        }
+        if(hits>=24)return x+(step<0?1:0);
+      }
+      return NaN;
+    }
+    const left=edge(.012,.05,0,1),right=edge(.74,.67,2,-1),seam=edge(.345,.397,2,1);
+    const snap=n=>Math.abs(n)<1?0:n;
+    const s=(right-left)/(1348-50),ox=snap(left-50*s);
+    if(!Number.isFinite(seam+s)||Math.abs(seam-ox-707*s)>4*s||
+       Math.abs(ox)>w*.02||Math.abs(1920*s-w)>w*.03||Math.abs(1080*s-h)>h*.04)return null;
+    // Both headers end at y=281. Sample away from text, rows and scrollbars.
+    c.width=2;c.height=h;
+    g.drawImage(img,ox+73*s,0,10*s,h,0,0,1,h);
+    g.drawImage(img,ox+728*s,0,10*s,h,1,0,1,h);
+    const strips=g.getImageData(0,0,2,h).data;
+    for(let y=Math.round(260*s);y<300*s;y++){
+      const p=y*8;
+      if(strips[p]<155||strips[p+6]<160||strips[p]-strips[p+2]<50||strips[p+6]-strips[p+4]<50)continue;
+      const oy=snap(y-281*s);
+      if(oy+846.4*s>h||Math.abs(oy)>h*.02)return null;
+      const fitted={s,ox,oy};
+      ratingAreas.set(img,fitted);
+      return fitted;
+    }
+    return null;
+  }
+
   function area(w, h) {
     let bw = w, bh = h, ox = 0, oy = 0;
     if (w / h > 16 / 9 + 0.01) { bw = h * 16 / 9; ox = (w - bw) / 2 }
@@ -80,7 +129,7 @@
   // img: a decoded image (HTMLImageElement or ImageBitmap)
   // returns { battle, support, title } as PNG bytes (null when a panel looks empty)
   async function prep(img,variant=0) {
-    const A = area(img.width, img.height), out = { rows: {} };
+    const A = (ratingArea(img)||area(img.width,img.height)), out = { rows: {} };
     for (const k of ['battle', 'support']) {
       const [x0, x1] = REF[k], rows = [];
       out.rows[k] = [];
@@ -99,7 +148,7 @@
   // damage number and its points don't agree (confetti, odd fonts).
   const LOOKS = [[1.5, 100], [2, 80], [2.5, 80], [3, 100]];
   async function rowLooks(img, i, k = 'battle') {
-    const A = area(img.width, img.height), [x0, x1] = REF[k], y = REF.rows[i], out = [];
+    const A = (ratingArea(img)||area(img.width,img.height)), [x0, x1] = REF[k], y = REF.rows[i], out = [];
     for (const [k, d] of LOOKS) out.push(await toPng(stack([cut(img, A, x0, x1, y - REF.half, y + REF.half, true, k, d).c])));
     return out;
   }
@@ -162,7 +211,7 @@
   }
 
   function readScore(img,row,support=false){
-    const A=area(img.width,img.height),y=REF.rows[row],right=scoreRight(img,A,y,support);
+    const A=(ratingArea(img)||area(img.width,img.height)),y=REF.rows[row],right=scoreRight(img,A,y,support);
     const a=scoreStrip(img,A,right,y,1,85);
     return a!=null&&a===scoreStrip(img,A,right,y,2,115)?a:null;
   }
@@ -172,7 +221,7 @@
   async function retryStat(img,rows,r,ocr,field){
     const support=field==='recovered',key=support?'rec':'kos',list=support?'support':'battle';
     if(!r[key+'Fixed']&&r[key+'Ok']&&!r.zeroed?.includes(field)&&!tooBig(field,r[field]))return;
-    const A=area(img.width,img.height),candidates=[];
+    const A=(ratingArea(img)||area(img.width,img.height)),candidates=[];
     for(const row of rows[list]){
       const points=readScore(img,row,support);
       if(!points||!support&&points%1000)continue;
@@ -210,8 +259,33 @@
   function otherSupport(text){
     return /^\s*(?:assist\b|k\W*o\W*assists\b|team\s+items\s+used\b|phase\s*\d+\b|cheer\s+on\b|civilians?\s+rescued\b)/i.test(text);
   }
-  async function verifyScores(img,rows,r,ocr,supportText=''){
+  // Only the K.O. Assists row has a per-KO score. Ordinary Assist points
+  // and Phase bonuses must never be counted here.
+  function ratingAssists(img,rows,text){
+    const labels=lines(text);
+    // A stray dark shape below the list can look like another row. Never
+    // shift the label onto a different row to make its points agree.
+    if(labels.length>rows.length||labels.some((_,i)=>rows[i]!==i))return;
+    const ko=/^[([|]?\s*k\W*[o0]\W*assists\b/i;
+    const index=labels.findIndex(s=>ko.test(s));
+    if(index<0){
+      if(rows.length===labels.length&&rows.length<REF.rows.length&&labels.every(s=>otherSupport(s)||/^team\s*mates\s+recovered\b/i.test(s)))return 0;
+      return;
+    }
+    if(labels.filter(s=>ko.test(s)).length!==1)return;
+    const points=readScore(img,rows[index],true);
+    if(!(points>0)||points%300||points>29700)return;
+    const tail=labels[index].replace(ko,'').replace(/[\s,.:]/g,'').replace(/[)\]|]$/,'');
+    if(/^\d+$/.test(tail)&&Number(tail)===points)return points/300;
+  }
+
+  async function verifyScores(img,rows,r,ocr,supportText='',battleText=''){
+    if(r.damage==null&&r.battleLines===rows.battle.length){
+      const damageRows=lines(battleText).map((line,i)=>/^\s*[\d,.\s]*damage\b/i.test(line)?i:-1).filter(i=>i>=0);
+      if(damageRows.length===1)r.dmgLine=damageRows[0];
+    }
     r.scores={};
+    r.koAssists=ratingAssists(img,rows.support,supportText);
     for(const [field,key] of [['damage','dmg'],['kos','kos'],['survived','surv'],['recovered','rec']]){
       const support=field==='recovered',list=support?'support':'battle';
       const row=rows[list][r[key+'Line']];
@@ -226,7 +300,7 @@
       let v=field==='damage'?r.dmgRead?.L:r[key+'Fixed']||field==='survived'&&r.survFromPts?null:r[field];
       if(!matches(v)){
         // Re-read the label in isolation. Never reconstruct a vote from points alone.
-        const A=area(img.width,img.height),y=REF.rows[row];
+        const A=(ratingArea(img)||area(img.width,img.height)),y=REF.rows[row];
         const end=support?scoreRight(img,A,y,true)-104:465;
         const labels=await Promise.all([[1.5,78],[2.5,115]].map(([scale,lim])=>
           toPng(stack([cut(img,A,support?756:101,end,y-18,y+18,true,scale,lim).c]))));
@@ -259,7 +333,7 @@
     // cheaper than three passes over each separate row.
     if(r.zeroed?.includes('recovered')&&rows.support.length>=3&&
        (supportLines.length!==rows.support.length||!supportLines.every(otherSupport))){
-      const A=area(img.width,img.height),[start,end]=REF.support;
+      const A=(ratingArea(img)||area(img.width,img.height)),[start,end]=REF.support;
       const labels=rows.support.map(i=>cut(img,A,start,end,REF.rows[i]-18,REF.rows[i]+18,true,1.5,86).c);
       const [alt]=await ocr([await toPng(stack(labels))]);
       supportLines=lines(alt);
@@ -270,13 +344,13 @@
   }
 
   async function damageLooks(img,i) {
-    const A=area(img.width,img.height),y=REF.rows[i];
+    const A=(ratingArea(img)||area(img.width,img.height)),y=REF.rows[i];
     // Separate the proportional damage label from the large points typeface.
     const strips=[[101,420,2,75],[458,609,2,85],[101,420,2.5,110],[460,609,1.5,100]];
     return Promise.all(strips.map(([a,b,s,t])=>toPng(stack([cut(img,A,a,b,y-19,y+19,true,s,t).c]))));
   }
   async function rowPng(img, k, i) {
-    const A = area(img.width, img.height), [x0, x1] = REF[k], y = REF.rows[i];
+    const A = (ratingArea(img)||area(img.width,img.height)), [x0, x1] = REF[k], y = REF.rows[i];
     return toPng(stack([cut(img, A, x0, x1, y - REF.half, y + REF.half, true).c]));
   }
 
@@ -960,7 +1034,7 @@
     return best && !tie ? { id: best.id } : null;
   }
 
-  const api = { colorFix, tooBig, LIMIT, fillZeros, prep, parse, modeOf, rowLooks, readScore, verifyScores, damageLooks, rowPng, recheckDamage, confirmRow, damageLine, area, REF, isResults,
+  const api = { ratingArea, colorFix, tooBig, LIMIT, fillZeros, prep, parse, modeOf, rowLooks, readScore, ratingAssists, verifyScores, damageLooks, rowPng, recheckDamage, confirmRow, damageLine, area, REF, isResults,
     charScreen, charPngs, matchChar, lobbyFits, roleOf, sigDiff, CHAR, EQ, equipped, eqPngs, iconRef, matchIcon, matchSpecial };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MHURReader = api;

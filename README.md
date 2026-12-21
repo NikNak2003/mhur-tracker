@@ -16,8 +16,8 @@ Free · No account · By NiKNaK and LFJ · Unofficial fan tool
 
 ## Contents
 
+- [What's new in 1.7.0](#whats-new-in-170)
 - [What's new in 1.6.2](#whats-new-in-162)
-- [What's new in 1.6.1](#whats-new-in-161)
 - [What it does](#what-it-does)
 - [Download and install](#download-and-install)
 - [Tutorial: your first match](#tutorial-your-first-match)
@@ -33,26 +33,30 @@ Free · No account · By NiKNaK and LFJ · Unofficial fan tool
 - [How it was made](#how-it-was-made)
 - [Building it yourself](#building-it-yourself)
 - [Credits and license](#credits-and-license)
-- [Older versions: what's new](#whats-new-in-160)
+- [Older versions: what's new](#whats-new-in-161)
+
+## What's new in 1.7.0
+
+Made together with LFJ, with live counter reading adapted from Kruel's live HUD tool.
+
+- **Gameplay timeline:** during a match, the tracker now reads the damage, K.O. and K.O. assist counters on your screen. When you review a match, a graph shows how your damage and K.O.s climbed through the match, and every match in your history has a **Gameplay timeline** you can open.
+- **Live HUD:** while you play, the Tracker tab shows your damage, K.O.s and K.O. assists as they happen.
+- **K.O. assists** are now saved with your matches too.
+- **Deaths and revives:** the tracker notices when you go down and when you get revived during a match. These are "observed" numbers: it only counts what it sees on screen.
+- **Performance by phase:** each character's page shows your damage per minute early, mid and late in a match, your average match timeline and your average K.O. times. The Characters tab shows which of your characters do the most damage per minute in each phase.
+- **New rankings:** your billboard on the Characters tab can now rank by observed deaths, deaths per match, revives, and early, mid or late damage per minute.
+- **A backup for quick exits:** if you leave the Rating screen a bit early, the last confirmed live counters can back up your damage and K.O.s so the match can still be shared. Time survived, win or loss and recovery points still have to come from the Rating screen, and the panel picture is still needed.
+- **Timelines on the website (on by default):** with sharing on, your shared matches also send their damage and K.O. timeline, per-minute numbers and observed deaths and revives, so the website can show per-minute character averages. Numbers only: no name, no time of day, no pictures. Turn it off with **Share damage and KO timelines, minute samples, observed deaths and revives** in Tracking settings.
+- **More matches can be shared:** the picture of the BATTLE and SUPPORT panels now works when the game picture is slightly smaller than full widescreen (some borderless or windowed setups), and when the tracker has to correct your colors the same way the whole time. Thanks to SunnyDust for testing!
+- **Reading fixes:** confetti is less likely to turn a digit into the wrong number, results it only half caught get another look, and a row it missed is never counted as 0.
+- **Better bug reports:** the local log now notes why a panel picture couldn't be taken, and the size of your game picture.
+
+**Updating:** like every update since 1.3.1, it installs by itself. Your stats, builds and portraits are kept.
 
 ## What's new in 1.6.2
 
 - **Check for updates is back:** at the bottom of the Tracker tab, next to the version number (and the version number is back too). It went missing in 1.6.0.
 - **Update options are back in the File menu** (press **Alt** to show the menu bar): **Check for updates**, and **Update automatically** to turn automatic updates on or off.
-
-**Updating:** like every update since 1.3.1, it installs by itself. Your stats, builds and portraits are kept.
-
-## What's new in 1.6.1
-
-Made together with LFJ.
-
-- **Steadier reading of the results screen:** when the Rating tab shows up, the tracker now watches both panels for about a second and a half (a bit longer if they're still moving) and only trusts what it sees once they stop changing. A single glitchy frame is ignored. If its first reads don't agree, it keeps reading until they do, and if they never do, the match goes to your to-check list instead of being guessed.
-- **Fewer wrong numbers:** K.O.s are double-checked by their label (2 K.O.s and some other rows both give 2,000 points), hard-to-read Teammates Recovered rows get extra tries, and a row the tracker missed is never counted as 0.
-- **Faster:** it doesn't read the exact same picture twice, and it reads up to two pictures at a time.
-- **Edit a match without touching the website:** editing a shared match now changes only your own copy, and the website keeps the original result. Deleting a shared match still takes it off the website.
-- **Copy image works:** on the share stats card, **Copy image** always said "Couldn't copy the card" (since 1.5.0). It now copies the card, so you can paste it straight into Discord, Reddit or anywhere. If copying ever fails, the message says why. Thanks to SunnyDust in the Discord for reporting it!
-- **Safer:** the app only accepts commands from its own window, and only opens a short list of links (the stats website and UltraRumble.com).
-- **What moderators see:** moderators can now also see a crop of your levels (they already saw your portrait, tuning icons and rank badge).
 
 **Updating:** like every update since 1.3.1, it installs by itself. Your stats, builds and portraits are kept.
 
@@ -156,6 +160,7 @@ Rankings account for how many matches a character has, so two lucky wins can't p
 - **It's on by default.** The tracker connects to the website by itself. You don't need an account, and nothing about you (no name, no Steam account) is sent: each install gets an anonymous ID.
 - **Only fully confirmed matches are shared.** The tracker has to have confirmed your character and both special tunings during the match, and its looks at the Rating tab have to agree on every number. Anything else stays on your PC, and the tracker tells you why ("Local only: …").
 - **What's public:** the match's stats (character, battle style, special tunings, win or loss, KOs, damage, Teammates Recovered, time survived, mode and rank) and a picture of just the BATTLE and SUPPORT panels, which helps check the numbers are real.
+- **Timelines (since 1.7.0):** your damage, K.O. and K.O. assist counters over the match, per-minute numbers, and observed deaths and revives, for per-minute character averages. Numbers only, no name or time of day. On by default; untick **Share damage and KO timelines, minute samples, observed deaths and revives** in Tracking settings to keep them on your PC.
 - **What only moderators see:** small crops of your in-game portrait, your two tuning icons, your levels and your rank badge. Mods inside those crops may be visible to moderators.
 - **Changing your mind:** click **Stop sharing** at the top of the Tracker tab to stop, or **Withdraw all shared matches** in Tracking settings to take back everything you've shared. **Deleting** a shared match on your PC removes it from the website too. **Editing** one only changes your own copy: the website keeps the original result, so edited numbers are never shared.
 - Panels on the website expire after 14 days (or once 500 newer ones arrive).
@@ -200,7 +205,7 @@ There's no chatbot involved. The reading all happens on your PC:
 
 1. **It watches the game window** the same way Discord screen sharing does. It doesn't take screenshots: each picture stays in memory for a moment and is never saved.
 2. **On the character select screen,** it reads the role, battle style and name, and the special tunings in the Equipped box. Back in the lobby, it checks your player card to see whether you actually picked that character.
-3. **During the match,** it checks your portrait and your two special tuning icons in the corner of the screen, and your rank badge. That confirms your character and build even if character select was missed, and it notices when you're spectating.
+3. **During the match,** it checks your portrait and your two special tuning icons in the corner of the screen, and your rank badge. That confirms your character and build even if character select was missed, and it notices when you're spectating. Since 1.7.0 it also reads the damage, K.O. and K.O. assist counters on screen, for the gameplay timeline.
 4. **It spots the results screen** by 8 color spots that only the Rating tab has. If your game's colors are shifted (HDR, brightness, gamma, a color filter or mod), it works out the shift from those spots and undoes it before reading (since 1.5.2).
 5. **When it finds the Rating tab,** it watches both panels for about a second and a half (longer if they're still changing) and only reads the pictures from after they've stopped changing. It only saves by itself when its looks agree and every number matches its points. Anything it can't confirm goes to the to-check list instead. Reading the results screen by itself can be switched off with **Auto screenshots (temporary Rating frames)** in Tracking settings; it's on by default.
 6. **It reads each match once.** It doesn't look for new results until the results screen has been gone for a few seconds, and it skips results that match a match you already have.
@@ -217,6 +222,9 @@ There's no chatbot involved. The reading all happens on your PC:
 | Mode | the title: Ranked, Unranked, or Other for anything else |
 | Build | your two special tunings: the Equipped box on the character select screen and the icons during the match, or picked by you |
 | Rank | your rank badge during the match (Beginner to Ace), shared with your match so the website can show stats per rank |
+| K.O. assists | the "K.O. Assists" row, or the last count on the in-match counter |
+| Gameplay timeline | the damage, K.O. and K.O. assist counters on screen during the match (since 1.7.0) |
+| Deaths and revives | observed during the match: when the tracker sees you go down and come back (since 1.7.0) |
 
 From those, each character gets time played, average time survived, matches, champion wins, win rate, KOs, damage and Teammates Recovered per match (with totals and bests), your last 20 results, all of it for any one mode, and each build gets the same stats so you can compare them.
 
@@ -339,12 +347,27 @@ You only need this if you want to change the code. To just use the app, download
 - Code: [MIT License](LICENSE).
 - Fonts: Bangers, Barlow and Lilita One, under the SIL Open Font License.
 - Text reading: Tesseract.js (Apache 2.0).
+- Live counter reading: adapted from Kruel's kruel-live-hud-discord (MIT; its license is included in [LICENSE](LICENSE)).
 - Special tuning names and icons and character pictures: from [UltraRumble.com](https://ultrarumble.com), the unofficial My Hero Ultra Rumble database (the icons are the game's own). Thanks to Kruel for the tool that collects them.
 - MY HERO ULTRA RUMBLE and its characters belong to their owners (Bandai Namco, Byking, and the creators of My Hero Academia). This project isn't affiliated with or endorsed by them. The built-in portraits are cropped from the game; they'll be removed if the rights holders ask.
 
 Found a bug or have an idea? Ask in the [Discord](https://discord.gg/9FhGVJVMa) or [open an issue](../../issues), and attach a screenshot if it's about reading the results screen.
 
 ## Older versions
+
+### What's new in 1.6.1
+
+Made together with LFJ.
+
+- **Steadier reading of the results screen:** when the Rating tab shows up, the tracker now watches both panels for about a second and a half (a bit longer if they're still moving) and only trusts what it sees once they stop changing. A single glitchy frame is ignored. If its first reads don't agree, it keeps reading until they do, and if they never do, the match goes to your to-check list instead of being guessed.
+- **Fewer wrong numbers:** K.O.s are double-checked by their label (2 K.O.s and some other rows both give 2,000 points), hard-to-read Teammates Recovered rows get extra tries, and a row the tracker missed is never counted as 0.
+- **Faster:** it doesn't read the exact same picture twice, and it reads up to two pictures at a time.
+- **Edit a match without touching the website:** editing a shared match now changes only your own copy, and the website keeps the original result. Deleting a shared match still takes it off the website.
+- **Copy image works:** on the share stats card, **Copy image** always said "Couldn't copy the card" (since 1.5.0). It now copies the card, so you can paste it straight into Discord, Reddit or anywhere. If copying ever fails, the message says why. Thanks to SunnyDust in the Discord for reporting it!
+- **Safer:** the app only accepts commands from its own window, and only opens a short list of links (the stats website and UltraRumble.com).
+- **What moderators see:** moderators can now also see a crop of your levels (they already saw your portrait, tuning icons and rank badge).
+
+**Updating:** like every update since 1.3.1, it installs by itself. Your stats, builds and portraits are kept.
 
 ### What's new in 1.6.0
 

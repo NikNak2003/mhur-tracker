@@ -89,15 +89,66 @@ function ratingIssue(rows){
   }
   return '';
 }
-function resultIssue(m,proof){
-  if(!m)return 'saved match not found.';
-  if(!proof||!m.char||proof.char!==m.char)return 'character unconfirmed.';
-  if(m.est)return 'time alive was estimated.';
-  if(!['Ranked','Unranked'].includes(m.mode))return 'unsupported queue.';
-  if(typeof m.win!=='boolean')return 'win or loss unconfirmed.';
-  const rows=proof.rows;
-  if(!Array.isArray(rows)||rows.length<2)return 'fewer than two Rating reads.';
-  if(rows.length>10)return 'too many Rating reads.';
+// Only the last confirmed local HUD pair is needed. Never turn a timeline
+// point into a synthetic Rating frame or send this proof to the server.
+function timelineWitness(draft){
+  const pick=draft.labPick,run=draft.performance,at=draft.burstStart;
+  if(!draft.captureDone||draft.sharingStopped||!draft.labCrop||!draft.labSource||
+     !run?.fields?.[0]||!run.fields[1]||run!==pick?.run||run.char!==draft.char||pick.char!==draft.char||
+     run.presence?.locked||run.presence?.dead||pick.spectating||
+     pick.source!=='HUD'||!(pick.faces>=5)||!Number.isFinite(at))return;
+  const [damage,kos]=run.fields;
+  if(![damage,kos].every(f=>Number.isInteger(f.value)&&f.pending==null&&
+     f.last<=at&&at-f.last<=60000&&f.repeats>=2))return;
+  return {char:run.char,damage:damage.value,kos:kos.value};
+}
+
+function timelineResult(rows,witness){
+  if(!witness||rows.length<2||rows.length>10)return;
+  const first=rows[0],layout=JSON.stringify(first.rows);
+  if(!['Ranked','Unranked'].includes(first.mode)||typeof first.champion!=='boolean'||
+     !Number.isInteger(first.survived)||first.survived<=0||first.survived>3600||
+     !(first.rows?.battle?.length>=2)||!Array.isArray(first.rows.support)||
+     ![first.rows.battle,first.rows.support].every(list=>list.every((row,i)=>row===i)))return;
+  // Two matching completed panels are the minimum. An animated Support
+  // panel, unknown result, or inferred recovery zero cannot be settled by HUD.
+  if(!rows.every(r=>r.mode===first.mode&&r.champion===first.champion&&
+     (r.champion||r.battleMin!=null&&r.battleMin<2000)&&
+     r.survived===first.survived&&r.survOk&&!r.survFromPts&&!r.survFixed&&
+     r.survPoints===3*r.survived&&JSON.stringify(r.rows)===layout&&
+     r.battleLines===first.rows.battle.length&&r.supportLines===first.rows.support.length))return;
+  const result={mode:first.mode,win:first.champion,secs:first.survived,rec:first.recovered};
+  if(!Number.isInteger(result.rec)||result.rec<0||result.rec>30000||
+     !rows.every(r=>r.recovered===result.rec&&r.recOk&&!r.recFixed&&
+       (!r.zeroed?.includes('recovered')||result.rec===0&&rows.length>=3)))return;
+  let matched=false;
+  for(const [key,field,factor,max] of [['damage','dmg',1.5,50000],['kos','kos',1000,40]]){
+    const live=witness[key];
+    if(!Number.isInteger(live)||live<0||live>max)return;
+    const printed=rows.filter(r=>r[key]!=null&&!r.zeroed?.includes(key));
+    const value=printed[0]?.[key]??live;
+    if(!Number.isInteger(value)||value<live||value>max||printed.some(r=>r[key]!==value)||
+       rows.some(r=>r.zeroed?.includes(key)&&value!==0))return;
+    const confirmed=printed.filter(r=>r[field+'Ok']&&!r[field+'Fixed']).length;
+    const points=rows.filter(r=>r.scores?.[key]===Math.floor(value*factor)).length;
+    // A higher final KO/damage total can arrive after the last HUD sample.
+    // Accept that increase only from repeated direct Rating confirmations.
+    if(value>live){
+      if(confirmed<Math.max(2,Math.ceil(rows.length*.8)))return;
+    }else{
+      if(!confirmed&&!points&&!(key==='kos'&&value===0&&rows.every(r=>r.zeroed?.includes(key))))return;
+      matched=true;
+    }
+    result[field]=value;
+  }
+  if(!matched||!result.dmg)return;
+  const expected={damage:Math.floor(result.dmg*1.5),kos:result.kos*1000,survived:result.secs*3,recovered:result.rec};
+  if(rows.some(r=>Object.keys(expected).some(k=>r.scores?.[k]!=null&&r.scores[k]!==expected[k])||
+     r.dmgRead?.P!=null&&r.dmgRead.P!==expected.damage))return;
+  return result;
+}
+
+function normalResultIssue(m,rows){
   const issue=ratingIssue(rows);
   if(issue)return issue;
   if(ratingVote(rows,'mode')!==m.mode&&rows.some(r=>r.mode!==m.mode))return 'Rating modes did not agree.';
@@ -120,6 +171,23 @@ function resultIssue(m,proof){
     const zero=m[field]===0&&seen.filter(r=>r.zeroed?.includes(k)).length>=3;
     if(direct.length<2&&!zero)return labels[field]+': '+direct.length+'/2 confirmed reads.';
   }
+}
+function resultIssue(m,proof){
+  if(!m)return 'saved match not found.';
+  if(!proof||!m.char||proof.char!==m.char)return 'character unconfirmed.';
+  if(m.est)return 'time alive was estimated.';
+  if(!['Ranked','Unranked'].includes(m.mode))return 'unsupported queue.';
+  if(typeof m.win!=='boolean')return 'win or loss unconfirmed.';
+  const rows=proof.rows;
+  if(!Array.isArray(rows)||rows.length<2)return 'fewer than two Rating reads.';
+  if(rows.length>10)return 'too many Rating reads.';
+  if(proof.witness){
+    const result=proof.witness.char===m.char&&proof.crop?.length&&timelineResult(rows,proof.witness);
+    if(!result||Object.keys(result).some(k=>m[k]!==result[k]))return 'timeline and Rating do not agree.';
+  }else{
+    const issue=normalResultIssue(m,rows);
+    if(issue)return issue;
+  }
   if(proof.noTunings===true&&!proof.build&&!m.build&&proof.hud?.length)return null;
   const pair=proof.build&&proof.build===m.build&&m.build.startsWith(m.char+'|')?m.build.split('|')[1].split('+'):[];
   if(pair.length!==2||pair[0]===pair[1]||pair.some(x=>!x||x.startsWith('x-')))return 'tuning pair unconfirmed.';
@@ -130,6 +198,12 @@ function event(m,key,proof){
   const id=sign(key,m.id),pair=proof.noTunings&&!m.build?[]:m.build.split('|')[1].split('+');
   return {id,at:Math.floor(m.at/86400000),character:m.char,mode:m.mode,win:m.win,kos:m.kos,damage:m.dmg,
     recovery:m.rec,seconds:m.secs,pair:pair.sort(),duration:null,client:version,quality:'auto-consensus',
+    ...(Number.isInteger(proof.deaths)&&Number.isInteger(proof.revives)&&m.performance?.char===m.char&&
+      proof.deaths===m.performance.deaths&&proof.revives===m.performance.revives&&proof.deaths<=40&&proof.revives>=0&&
+      [0,1].includes(proof.deaths-proof.revives)?{deaths:proof.deaths,revives:proof.revives}:{}),
+    ...(Number.isInteger(proof.koAssists)&&proof.koAssists===m.koAssists?{koAssists:proof.koAssists}:{}),
+    ...(Array.isArray(proof.trace)&&proof.trace.length&&proof.trace.length<=602?{trace:proof.trace}:{}),
+    ...(Array.isArray(proof.timeline)&&proof.timeline.length&&proof.timeline.length<=61?{timeline:proof.timeline}:{}),
     ...(m.mode==='Ranked'&&proof.tier?{tier:proof.tier}:{}),
     ...(m.mode==='Unranked'&&proof.teamSize?{teamSize:proof.teamSize}:{})};
 }

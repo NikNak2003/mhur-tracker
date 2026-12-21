@@ -87,6 +87,10 @@ function create(dir,now=Date.now,version){
       for(const k of ['characterConfirmed','tuningsConfirmed','noTunings','panel'])if(typeof info[k]==='boolean')g[k]=info[k];
       if(['Ranked','Unranked','Other'].includes(info.mode))g.queue=info.mode;
       if(Array.isArray(info.rows)){g.reads=info.rows.length;g.samples=summary(info.rows)}
+      for(const k of ['frameWidth','frameHeight']){
+        if(Number.isSafeInteger(info[k])&&info[k]>0&&info[k]<=16384)g[k]=info[k];
+      }
+      if(info.panel===false&&['size','layout','anchors','color-settling','rails','encoding','exception'].includes(info.panelIssue))g.panelIssue=info.panelIssue;
       for(const k of ['captured','samplesSeen','captureMs','totalReadMs']){
         const n=info[k];
         if(Number.isSafeInteger(n)&&n>=0&&n<=(k==='captured'?10:k==='samplesSeen'?25:300000))g[k]=n;
