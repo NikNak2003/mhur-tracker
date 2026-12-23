@@ -16,14 +16,25 @@
 
   // Some window captures lose a thin strip at the right or bottom. Fit the
   // two panel edges and their seam, not a 16:9 box centred on the remaining pixels.
+  const reddish=(d,p)=>{
+    const r=d[p],g=d[p+1],b=d[p+2];
+    return r>45&&r-g>r*.38&&r-b>r*.24&&b>r*.06;   // no blue at all is the yellow page border
+  };
+  const bluish=(d,p)=>{const r=d[p],b=d[p+2];return b>45&&b-r>b*.2&&d[p+1]>r};
   const ratingAreas=new WeakMap();
   function ratingArea(img){
     const {width:w,height:h}=img;
     const normal=area(w,h),delta=Math.abs(w/h-16/9);
     if(delta<=.009)return normal;
-    if(delta>.05||w<1280||h<700)return null;
+    if(w<1280||h<700)return null;
     if(ratingAreas.has(img))return ratingAreas.get(img);
-    ratingAreas.set(img,null);
+    let found=ratingEdges(img,w,h);
+    // 16:10 and ultrawide screens show the same 16:9 picture in the middle.
+    if(!found&&delta>.05&&w/h>1.5&&normal.s*1080>=700)found=normal;
+    ratingAreas.set(img,found);
+    return found;
+  }
+  function ratingEdges(img,w,h){
     const c=document.createElement('canvas');
     c.width=w;c.height=32;
     const g=c.getContext('2d',{willReadFrequently:true});
@@ -34,8 +45,7 @@
         let hits=0;
         for(let y=0;y<32;y++){
           const p=(y*w+x)*4;
-          if(channel===0&&px[p]-px[p+1]<=75)continue; // Yellow page border
-          if(px[p+channel]>140&&px[p+channel]-px[p+2-channel]>45)hits++;
+          if(channel?bluish(px,p):reddish(px,p))hits++;
         }
         if(hits>=24)return x+(step<0?1:0);
       }
@@ -51,14 +61,14 @@
     g.drawImage(img,ox+73*s,0,10*s,h,0,0,1,h);
     g.drawImage(img,ox+728*s,0,10*s,h,1,0,1,h);
     const strips=g.getImageData(0,0,2,h).data;
+    // The header is much darker than the panel under it, whatever the brightness.
+    const at=Math.round(400*s)*8,red=.65*strips[at],blue=.72*strips[at+6];
     for(let y=Math.round(260*s);y<300*s;y++){
       const p=y*8;
-      if(strips[p]<155||strips[p+6]<160||strips[p]-strips[p+2]<50||strips[p+6]-strips[p+4]<50)continue;
+      if(strips[p]<red||strips[p+6]<blue||!reddish(strips,p)||!bluish(strips,p+4))continue;
       const oy=snap(y-281*s);
       if(oy+846.4*s>h||Math.abs(oy)>h*.02)return null;
-      const fitted={s,ox,oy};
-      ratingAreas.set(img,fitted);
-      return fitted;
+      return {s,ox,oy};
     }
     return null;
   }
@@ -109,7 +119,7 @@
     x.fillStyle = '#fff'; x.fillRect(0, 0, w, h);
     x.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
     const id = x.getImageData(0, 0, w, h), f = colorFix(img);
-    if (f) { const d = id.data; for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) d[i + c] = fixPx(f, d[i + c], c) }
+    if (f) applyFix(f, id.data);
     let n = mask(id, dark); if (edges) n -= clearEdges(id); x.putImageData(id, 0, 0);
     return { c, n };
   }
@@ -142,6 +152,13 @@
     const [tx0, tx1, ty0, ty1] = REF.title, t = cut(img, A, tx0, tx1, ty0, ty1);
     out.title = t.n > 200 ? await toPng(stack([t.c])) : null;
     return out;
+  }
+
+  // The title sits right on the background. With a background mod only the letters are still
+  // solid black, so look for much darker text than usual.
+  async function titleLooks(img) {
+    const A = ratingArea(img) || area(img.width, img.height), [x0, x1, y0, y1] = REF.title;
+    return Promise.all([[2, 24], [1.5, 45], [2, 70]].map(([k, d]) => toPng(stack([cut(img, A, x0, x1, y0, y1, true, k, d).c]))));
   }
 
   // One BATTLE row cut a few different ways, for a second look when the
@@ -633,43 +650,85 @@
   const near = (c, want, tol) => Math.hypot(c[0] - want[0], c[1] - want[1], c[2] - want[2]) <= tol;
   const rawScore = meds => meds.filter((c, i) => near(c, SPOTS[i][4], 45)).length;
 
-  // Some PCs show the game lighter, darker or tinted: HDR, a brightness or gamma setting,
+  // The first six spots are the two panels. The other two (the tab and the yellow background)
+  // look different with a background mod, so they help but are never required.
+  const PANEL = 6;
+  const panelScore = meds => rawScore(meds.slice(0, PANEL));
+
+  // Some PCs show the game lighter, darker or tinted: HDR, the game's brightness setting,
   // a colour filter or a mod. When the spots don't match as they are, find the colour
-  // change that best turns them into the usual colours (a stretch and a shift for each of
-  // red, green and blue, with up to two spots left out for confetti) and score them again
-  // with that change undone. Only changes a display setting could make are allowed.
-  const FIT = { smin: 0.6, smax: 2.2, ratio: 1.5, omin: -160, omax: 110, tol: 35 };
+  // change that best turns them into the usual colours: a curve (what a brightness slider
+  // does), then a stretch and a shift for each of red, green and blue, with up to two spots
+  // left out for confetti. Only changes a display setting could make are allowed.
+  const FIT = { smin: 0.5, smax: 3.6, ratio: 1.6, omin: -160, omax: 110, tol: 35 };
+  const CURVES = [1, .9, .8, .7, .6, .5, .42, .35, 1.12, 1.25, 1.45, 1.7, 2, 2.4, 2.8];
   const DROPS = [[]];
   for (let a = 0; a < SPOTS.length; a++) { DROPS.push([a]); for (let b = a + 1; b < SPOTS.length; b++) DROPS.push([a, b]) }
-  const fixPx = (f, v, c) => Math.min(255, Math.max(0, f.s[c] * v + f.o[c]));
+  const curve = (v, g) => g === 1 ? v : 255 * Math.pow(v / 255, g);
+  const moved = (f, v, c) => f.s[c] * curve(v, f.g || 1) + f.o[c];
+  const fixPx = (f, v, c) => Math.min(255, Math.max(0, moved(f, v, c)));
+  function applyFix(f, d) {
+    if (!f.lut) f.lut = [0, 1, 2].map(c => Uint8ClampedArray.from({ length: 256 }, (_, v) => fixPx(f, v, c)));
+    const [r, g, b] = f.lut;
+    for (let i = 0; i < d.length; i += 4) { d[i] = r[d[i]]; d[i + 1] = g[d[i + 1]]; d[i + 2] = b[d[i + 2]] }
+  }
   function fitColors(meds) {
     let best = null;
-    for (const drop of DROPS) {
-      const use = SPOTS.map((_, i) => i).filter(i => !drop.includes(i)), s = [], o = [];
-      let ok = true;
-      for (let c = 0; c < 3 && ok; c++) {
-        let mx = 0, my = 0, sxy = 0, sxx = 0;
-        for (const i of use) { mx += meds[i][c]; my += SPOTS[i][4][c] }
-        mx /= use.length; my /= use.length;
-        for (const i of use) { const dx = meds[i][c] - mx; sxy += dx * (SPOTS[i][4][c] - my); sxx += dx * dx }
-        if (sxx < 1) { ok = false; break }
-        s[c] = sxy / sxx; o[c] = my - s[c] * mx;
-        if (o[c] < FIT.omin || o[c] > FIT.omax) ok = false;
+    // Nothing on screen is brighter than this, so no change can bring the panels back.
+    if (Math.max(...meds.flat()) < 40) return null;
+    const attempt = (g, drops) => {
+      const seen = meds.map(m => m.map(v => curve(v, g)));
+      for (const drop of drops) {
+        const use = SPOTS.map((_, i) => i).filter(i => !drop.includes(i)), s = [], o = [];
+        let ok = true;
+        for (let c = 0; c < 3 && ok; c++) {
+          let mx = 0, my = 0, sxy = 0, sxx = 0;
+          for (const i of use) { mx += seen[i][c]; my += SPOTS[i][4][c] }
+          mx /= use.length; my /= use.length;
+          for (const i of use) { const dx = seen[i][c] - mx; sxy += dx * (SPOTS[i][4][c] - my); sxx += dx * dx }
+          if (sxx < 1) { ok = false; break }
+          s[c] = sxy / sxx; o[c] = my - s[c] * mx;
+          if (o[c] < FIT.omin || o[c] > FIT.omax) ok = false;
+        }
+        if (!ok || Math.min(...s) < FIT.smin || Math.max(...s) > FIT.smax || Math.max(...s) / Math.min(...s) > FIT.ratio) continue;
+        let score = 0, panel = 0, err = 0;
+        seen.forEach((m, i) => {
+          const want = SPOTS[i][4];
+          const d = Math.hypot(...m.map((v, c) => Math.min(255, Math.max(0, s[c] * v + o[c])) - want[c]));
+          if (d <= FIT.tol) { score++; err += d; if (i < PANEL) panel++ }
+        });
+        err /= Math.max(1, score);
+        // A curve has to earn its place: a plain stretch wins unless the curve is clearly closer.
+        if (g !== 1) err += 1.5;
+        if (!best || score > best.score || (score === best.score && err < best.err)) best = { score, panel, err, g, s, o, drop };
       }
-      if (!ok || Math.min(...s) < FIT.smin || Math.max(...s) > FIT.smax || Math.max(...s) / Math.min(...s) > FIT.ratio) continue;
-      const f = { s, o };
-      let score = 0, err = 0;
-      meds.forEach((m, i) => {
-        const v = [0, 1, 2].map(c => fixPx(f, m[c], c)), want = SPOTS[i][4];
-        const d = Math.hypot(v[0] - want[0], v[1] - want[1], v[2] - want[2]);
-        if (d <= FIT.tol) { score++; err += d }
-      });
-      if (!best || score > best.score || (score === best.score && err < best.err)) best = { score, err, s, o };
-    }
+    };
+    for (const g of CURVES) attempt(g, DROPS);
+    if (best && best.g !== 1) for (const k of [.92, .95, .975, 1.025, 1.05, 1.08]) attempt(best.g * k, [best.drop]);
     return best;
   }
+  // The panels have white-lettered headers and at least one pale row with dark text. A colour
+  // change can make other screens hit the right spots, but not look like that too.
+  function hasPanels(src, w, h, f) {
+    const A = ratingArea(src) || area(w, h);
+    const look = (x0, x1, y0, y1) => {
+      const cw = Math.round((x1 - x0) / 2), ch = Math.round((y1 - y0) / 2);
+      const c = document.createElement('canvas'); c.width = cw; c.height = ch;
+      const x = c.getContext('2d', { willReadFrequently: true });
+      x.drawImage(src, A.ox + x0 * A.s, A.oy + y0 * A.s, (x1 - x0) * A.s, (y1 - y0) * A.s, 0, 0, cw, ch);
+      const d = x.getImageData(0, 0, cw, ch).data; let light = 0, dark = 0;
+      if (f) applyFix(f, d);
+      for (let i = 0; i < d.length; i += 4) {
+        const lo = Math.min(d[i], d[i + 1], d[i + 2]), hi = Math.max(d[i], d[i + 1], d[i + 2]);
+        if (lo > 165) light++; else if (hi < 110) dark++;
+      }
+      return { light: light / (cw * ch), dark: dark / (cw * ch) };
+    };
+    const battle = look(280, 460, 236, 278), support = look(922, 1128, 236, 278), row = look(110, 590, 304, 330);
+    return [battle, support].every(t => t.light > .2 && t.light < .85) && row.light > .4 && row.dark > .04;
+  }
   // Two colour changes that turn black, grey and white into nearly the same colours.
-  const sameFix = (a, b) => [0, 1, 2].every(c => [0, 128, 255].every(v => Math.abs(a.s[c] * v + a.o[c] - (b.s[c] * v + b.o[c])) <= 20));
+  const sameFix = (a, b) => [0, 1, 2].every(c => [0, 128, 255].every(v => Math.abs(moved(a, v, c) - moved(b, v, c)) <= 20));
   // The results screen flashes, dims and zooms for a moment as it comes in, and a colour
   // change can make some of those moments look right. So a picture that only matches with
   // a colour change counts once that same change has held for a second (a setting doesn't
@@ -677,7 +736,7 @@
   const STEADY = 1000, held = { fix: null, since: 0, at: 0 };
   // A best change that is really no change means the colours are normal and something
   // (confetti, the rank stamp) is covering the spots: that's for the normal check to decide.
-  const NONE = { s: [1, 1, 1], o: [0, 0, 0] };
+  const NONE = { g: 1, s: [1, 1, 1], o: [0, 0, 0] };
   const shifted = f => !sameFix(f, NONE);
 
   function isResults(src, w, h) {
@@ -686,14 +745,15 @@
     const meds = spotColors(src, w, h), score = rawScore(meds);
     // blank: every spot is near black, as when Windows can't see a full-screen game
     const blank = meds.reduce((t, c) => t + c[0] + c[1] + c[2], 0) / (SPOTS.length * 3) < 8;
-    // full: every spot matches, so the panels have finished sliding and scrolling into place
-    if (score >= 6 || blank) return { hit: score >= 6, full: score === SPOTS.length, score, blank };
+    // full: every panel spot matches, so the panels have finished sliding and scrolling into place
+    const hit = score >= 6, plain = panelScore(meds) === PANEL;
+    if (hit && plain || blank) return { hit, full: plain, score, blank };
     const f = fitColors(meds), now = Date.now();
-    if (!f || f.score < 7 || !shifted(f)) { held.fix = null; return { hit: false, full: false, score, blank } }
+    if (!f || f.score < 7 && f.panel < PANEL || !shifted(f) || !hasPanels(src, w, h, f)) { held.fix = null; return { hit, full: false, score, blank } }
     if (!held.fix || !sameFix(held.fix, f) || now - held.at > 2500) { held.fix = f; held.since = now }
     held.at = now;
     const steady = now - held.since >= STEADY;
-    return { hit: steady, full: steady && f.score === SPOTS.length, score: f.score, blank, fixed: true };
+    return { hit: hit || steady, full: steady && f.panel === PANEL, score: f.score, blank, fixed: true, fix: f };
   }
 
   // The colour change to undo before reading a picture, or null when it looks as usual.
@@ -704,10 +764,20 @@
     let f = null;
     if (w && h) {
       const meds = spotColors(img, w, h);
-      if (rawScore(meds) < 6) { const b = fitColors(meds); if (b && b.score >= 6 && shifted(b)) f = { s: b.s, o: b.o } }
+      const raw = rawScore(meds);
+      if (raw < 6 || panelScore(meds) < PANEL) { const b = fitColors(meds); if (b && b.score >= Math.max(6, raw) && (raw < 6 || b.panel === PANEL) && shifted(b)) f = { g: b.g, s: b.s, o: b.o } }
     }
     fixes.set(img, f);
     return f;
+  }
+
+  // Undo that change in pixels already taken from img.
+  function correct(img, data) { const f = colorFix(img); if (f) applyFix(f, data); return data }
+  // The change for a results screen even when it's too small to get in the way of reading it.
+  function screenTone(img) {
+    const f = colorFix(img); if (f) return f;
+    const b = fitColors(spotColors(img, img.width, img.height));
+    return b && b.panel === PANEL && shifted(b) ? { g: b.g, s: b.s, o: b.o } : NONE;
   }
 
   /* ---------- character select screen and lobby card ----------
@@ -998,6 +1068,46 @@
   // The reference for one tuning icon (a 64 x 64 picture from specials.js): its octagon, the part
   // that matches the 60 x 60 square matchIcon cuts from the screen.
   const iconRef = img => vecOf(pixels(img, 0, 0, img.width, img.height, 64, 64), 4, 4, 56);
+  // Four tunings share one drawing (a ring and a stopwatch) with a different picture in the ring:
+  // both High-Speed Replenishments, Speedy Civilian Rescue and Divine Protection. Those are told
+  // apart by that picture alone, at every brightness the game's setting can give it.
+  const TIMERS = ['high-speed-hp-replenishment', 'high-speed-gp-replenishment', 'speedy-civilian-rescue', 'divine-protection'];
+  const isTimer = id => TIMERS.includes(id), TN = 16, timers = new Map();
+  const middle = (img, x0, y0, s) => {
+    const d = pixels(img, x0 + s * .23, y0 + s * .34, s * .32, s * .32, TN, TN).d, v = new Uint8Array(TN * TN * 3);
+    for (let i = 0; i < TN * TN; i++) for (let c = 0; c < 3; c++) v[i * 3 + c] = d[i * 4 + c];
+    return v;
+  };
+  function addTimer(id, img) {
+    if (!isTimer(id) || timers.has(id)) return;
+    const v = middle(img, 0, 0, img.width);
+    timers.set(id, [.35, .45, .55, .7, .85, 1, 1.2, 1.5, 1.8, 2.2, 2.7].map(g => Uint8Array.from(v, a => 255 * Math.pow(a / 255, g))));
+  }
+  // (x0, y0), s: where the whole icon sits in the picture. Returns the id, or null if it isn't clear.
+  function whichTimer(img, x0, y0, s) {
+    if (timers.size < TIMERS.length) return null;
+    const best = {};
+    for (const k of [.94, 1, 1.06]) for (let dx = -3; dx <= 3; dx++) for (let dy = -3; dy <= 3; dy++) {
+      const v = middle(img, x0 + s * ((1 - k) / 2 + dx * .014), y0 + s * ((1 - k) / 2 + dy * .014), s * k);
+      for (const [id, refs] of timers) for (const r of refs) {
+        let t = 0; for (let i = 0; i < v.length; i++) t += Math.abs(v[i] - r[i]);
+        if (!(best[id] <= t)) best[id] = t;
+      }
+    }
+    const [a, b] = Object.entries(best).sort((x, y) => x[1] - y[1]);
+    if (a[1] >= 45 * TN * TN * 3 || a[1] >= b[1] * .95) return null;
+    // When it's close, the colour has to agree as well: green for HP, blue for GP.
+    if (a[1] < b[1] * .8) return a[0];
+    const v = middle(img, x0, y0, s); let green = 0, blue = 0;
+    for (let i = 0; i < v.length; i += 3) {
+      const [r, g, b] = [v[i], v[i + 1], v[i + 2]], mx = Math.max(r, g, b), c = mx - Math.min(r, g, b);
+      if (mx < 45 || c < mx * .35 || c < 25 || r === mx) continue;
+      const h = g === mx ? 120 + 60 * (b - r) / c : 240 + 60 * (r - g) / c;
+      if (h >= 70 && h <= 150) green++; else if (h >= 180 && h <= 225) blue++;
+    }
+    const hue = green >= 8 && green > blue * 3 ? TIMERS[0] : blue >= 8 && blue > green * 3 ? TIMERS[1] : null;
+    return hue === a[0] ? hue : null;
+  }
   // Closest icon to card `slot`'s: { id, d, d2 } (d2: the next closest), or null when it's showing
   // a character's face (nowhere near any icon). refs: [{ id, vec }]. It tries sizes and positions
   // around the icon's spot: being a pixel off makes a difference, and the icon shrinks as it swaps.
@@ -1012,9 +1122,14 @@
     const few = near.slice(0, 10).map(x => x[0]), best = new Map();
     for (let h = 23; h <= 31; h++) for (let dx = -2; dx <= 2; dx++) for (let dy = -3; dy <= 1; dy++) {
       const v = vecOf(p, IR + dx - h, IR + dy - h, 2 * h);
-      for (const r of few) { const d = vecDist(v, r.vec); if (!(best.get(r.id) <= d)) best.set(r.id, d) }
+      for (const r of few) { const d = vecDist(v, r.vec); if (!(best.get(r.id)?.[0] <= d)) best.set(r.id, [d, dx, dy, h]) }
     }
-    const s = [...best].sort((a, b) => a[1] - b[1]);
+    const s = [...best].map(([id, [d, ...at]]) => [id, d, at]).sort((a, b) => a[1] - b[1]);
+    if (isTimer(s[0][0])) {
+      const [dx, dy, h] = s[0][2], side = 2 * h / .875 * A.s, other = s.find(x => !isTimer(x[0]));
+      const id = whichTimer(src, A.ox + (cx + dx) * A.s - side / 2, A.oy + (cy + dy) * A.s - side / 2, side);
+      return { id: id || s[0][0], d: s[0][1], d2: id ? other ? other[1] : 9 : s[0][1] };
+    }
     return { id: s[0][0], d: s[0][1], d2: s[1] ? s[1][1] : 9 };
   }
   // Which special tuning a card's text is. Long names scroll, so the text may be a piece of the
@@ -1034,8 +1149,8 @@
     return best && !tie ? { id: best.id } : null;
   }
 
-  const api = { ratingArea, colorFix, tooBig, LIMIT, fillZeros, prep, parse, modeOf, rowLooks, readScore, ratingAssists, verifyScores, damageLooks, rowPng, recheckDamage, confirmRow, damageLine, area, REF, isResults,
-    charScreen, charPngs, matchChar, lobbyFits, roleOf, sigDiff, CHAR, EQ, equipped, eqPngs, iconRef, matchIcon, matchSpecial };
+  const api = { ratingArea, colorFix, correct, screenTone, tooBig, LIMIT, fillZeros, prep, parse, modeOf, titleLooks, rowLooks, readScore, ratingAssists, verifyScores, damageLooks, rowPng, recheckDamage, confirmRow, damageLine, area, REF, isResults,
+    charScreen, charPngs, matchChar, lobbyFits, roleOf, sigDiff, CHAR, EQ, equipped, eqPngs, iconRef, matchIcon, matchSpecial, addTimer, whichTimer, isTimer };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MHURReader = api;
 })(typeof window !== 'undefined' ? window : globalThis);

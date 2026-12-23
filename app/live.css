@@ -3,8 +3,10 @@ body:not(.fun){background:#101218}
 .careerFilters{max-width:100%;min-width:0}
 .careerFilters .bfil{max-width:100%;min-width:0}
 .careerFilters .bfil select{min-width:0}
+#careerUpload{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .careerScope{display:inline-flex;align-items:center;gap:9px;min-height:40px;border:1px solid var(--line);padding:6px 12px;border-radius:8px;color:var(--ink);font-size:15px;font-weight:600;cursor:pointer}
-.careerScope:has(:checked){border-color:#55deae;background:#152d29;color:#8cf3ca}
+.careerScope:has(input:checked){border-color:#55deae;background:#152d29;color:#8cf3ca}
+.careerScope select{width:auto;max-width:230px;min-height:34px;padding:3px 8px;font-size:15px}
 .careerScope input{width:17px;height:17px;accent-color:#55deae;margin:0}
 .careerScope b{font-variant-numeric:tabular-nums;color:#70e7b9}
 body:not(.fun) #sfx,body:not(.fun) .top p.mute{display:none}

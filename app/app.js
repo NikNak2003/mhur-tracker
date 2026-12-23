@@ -60,7 +60,7 @@ const GAME_NAME={'afo-young':'All For One <Youth age>','deku-ofa':'Izuku Midoriy
 const ROSTER=RAW.map(([id,name,alt,role,side,soon])=>({id,name,alt,role,side,soon:soon||'',game:GAME_NAME[id]||''}));
 
 let S={matches:[],last:null,mode:'Unranked',custom:[],portraits:{},builds:[],spCustom:[],cur:{},trackBuilds:true};
-const ui={filter:'All',sort:'time',sel:null,hist:'all',histN:25,prole:'All',hrole:'All',heroN:25,bf:{char:null,v:'all'},bsort:'n',bcmp:[],bShow:false,bHidden:false};
+const ui={filter:'All',period:'',sort:'time',sel:null,hist:'all',histN:25,prole:'All',hrole:'All',heroN:25,bf:{char:null,v:'all'},bsort:'n',bcmp:[],bShow:false,bHidden:false};
 let D=null,pickCb=null,readCtl=null,lastFocus=null,view='home',heroId=null;
 
 const all=()=>ROSTER.concat(S.custom);
@@ -77,13 +77,49 @@ const nI=v=>v==null?'–':Math.round(v).toLocaleString();
 const avg=p=>p[1]?p[0]/p[1]:null;
 const valid=m=>m&&typeof m.char==='string'&&(typeof m.win==='boolean'||Number.isInteger(m.place));
 const norm=m=>({...m,mode:modeName(m.mode),win:typeof m.win==='boolean'?m.win:m.place===1});
-const inMode=m=>ui.filter==='All'||(m.mode||'Unranked')===ui.filter;
+let SEASONS=[];
+function setSeasons(list){
+  SEASONS=(Array.isArray(list)?list:[]).map(s=>({...s,at:Date.parse(s.from+'T04:00Z'),patches:(s.patches||[]).map(([from,name])=>({from,name,at:Date.parse(from+'T04:00Z')}))}));
+}
+const currentSeason=()=>SEASONS.findLast(s=>s.at<=Date.now());
+async function loadSeasons(online){
+  try{
+    const before=JSON.stringify(SEASONS);
+    setSeasons(await API.seasons(online));
+    if(online&&JSON.stringify(SEASONS)!==before)render();
+  }catch(e){}
+}
+// [start, end) of the season or patch picked in the Season menu.
+function periodOf(key){
+  const [season,patch]=String(key||'').split('/'),i=SEASONS.findIndex(s=>s.id===season);
+  if(i<0)return null;
+  const s=SEASONS[i],end=SEASONS[i+1]?.at??Infinity,j=patch?s.patches.findIndex(p=>p.from===patch):-1;
+  return j<0?{name:s.name,from:s.at,to:end}:{name:s.name+' · '+s.patches[j].name,from:s.patches[j].at,to:s.patches[j+1]?.at??end};
+}
+const inPeriod=m=>{const p=periodOf(ui.period);return !p||m.at>=p.from&&m.at<p.to};
+const periodText=()=>periodOf(ui.period)?.name||'';
+function periodMenu(matches){
+  const now=Date.now(),count=key=>{const p=periodOf(key);return matches.filter(m=>m.at>=p.from&&m.at<p.to).length};
+  const option=(key,name)=>`<option value="${key}" ${ui.period===key?'selected':''}>${esc(name)} (${count(key).toLocaleString()})</option>`;
+  const groups=SEASONS.filter(s=>s.at<=now&&(count(s.id)||s===currentSeason()||ui.period.startsWith(s.id))).reverse().map(s=>
+    `<optgroup label="${esc(s.name)}">${option(s.id,s.name+', all patches')}${s.patches.filter(p=>p.at<=now).reverse().map(p=>option(s.id+'/'+p.from,p.name)).join('')}</optgroup>`);
+  return '<label class="careerScope">Season <select data-period><option value="">All seasons</option>'+groups.join('')+'</select></label>';
+}
+// A match saved without its results. It has win:false so older versions can still open it, but
+// it is neither a win nor a loss.
+const champText=m=>m.noResult?'N/A':m.win?'Champion':'Not champion';
+const inMode=m=>(ui.filter==='All'||(m.mode||'Unranked')===ui.filter)&&inPeriod(m);
 const fm=(list=S.matches)=>list.filter(m=>inMode(m)&&(!ui.uploadOnly||live.uploaded.has(m.id)));
 function uploadFilter(matches){
   const n=matches.filter(m=>inMode(m)&&live.uploaded.has(m.id)).length;
-  return '<label class="careerScope"><input type="checkbox" data-upload-only '+(ui.uploadOnly?'checked':'')+'> Uploaded to community <b>'+n.toLocaleString()+'</b></label>';
+  return periodMenu(matches)+'<label class="careerScope"><input type="checkbox" data-upload-only '+(ui.uploadOnly?'checked':'')+'> Uploaded to community <b>'+n.toLocaleString()+'</b></label>';
 }
 document.addEventListener('change',e=>{
+  if(e.target.matches('[data-period]')){
+    ui.period=e.target.value;ui.heroN=25;render();
+    document.querySelector(view==='home'?'#careerUpload select':'#heroBox [data-period]')?.focus({preventScroll:true});
+    return;
+  }
   if(!e.target.matches('[data-upload-only]'))return;
   ui.uploadOnly=e.target.checked;ui.heroN=25;render();
   document.querySelector(view==='home'?'#careerUpload input':'#heroBox [data-upload-only]')?.focus({preventScroll:true});
@@ -102,9 +138,9 @@ function pt(c,size){
 }
 
 function agg(list){
-  const a={n:list.length,secs:0,est:0,wins:0,kos:[0,0],dmg:[0,0],rec:[0,0],surv:[0,0],bestK:null,bestD:null,bestR:null};
+  const a={n:list.length,known:list.filter(m=>!m.noResult).length,secs:0,est:0,wins:0,kos:[0,0],dmg:[0,0],rec:[0,0],surv:[0,0],bestK:null,bestD:null,bestR:null};
   for(const m of list){
-    a.secs+=m.secs||0;if(m.est)a.est++;else if(m.secs>0){a.surv[0]+=m.secs;a.surv[1]++}if(m.win)a.wins++;
+    a.secs+=m.secs||0;if(m.est)a.est++;else if(m.secs>0){a.surv[0]+=m.secs;a.surv[1]++}if(m.win&&!m.noResult)a.wins++;
     for(const k of ['kos','dmg','rec'])if(m[k]!=null){a[k][0]+=m[k];a[k][1]++}
     if(m.rec!=null&&(a.bestR==null||m.rec>a.bestR))a.bestR=m.rec;
     if(m.kos!=null&&(a.bestK==null||m.kos>a.bestK))a.bestK=m.kos;
@@ -126,19 +162,19 @@ async function labCrop(frame,info={}){
   const {width:w,height:h}=frame;
   info.frameWidth=w;info.frameHeight=h;
   const fail=reason=>{info.panelIssue=reason;return null};
-  if(w<1280||h<700||Math.abs(w/h-16/9)>.05)return fail('size');
+  if(w<1280||h<700)return fail('size');
   const layout=MHURReader.ratingArea(frame);
   if(!layout)return fail('layout');
   const detection=MHURReader.isResults(frame);
   // isResults requires the same colour correction for a full second.
-  // Verify the actual red/blue rails too, and keep the original pixels.
+  // Verify the actual red/blue rails too. The picture itself keeps its original pixels.
   if(!detection.hit||!detection.full)return fail(detection.fixed?'color-settling':'anchors');
   const canvas=document.createElement('canvas');
   canvas.width=1200;canvas.height=576;
   const ctx=canvas.getContext('2d',{alpha:false});
   const {s,ox,oy}=layout;
   ctx.drawImage(frame,ox+58*s,oy+232*s,1280*s,614.4*s,0,0,1200,576);
-  const pixels=ctx.getImageData(0,0,1200,576).data;
+  const pixels=MHURReader.correct(frame,ctx.getImageData(0,0,1200,576).data);
   function check(x,y,width,height,channel){
     let hits=0,total=0;
     for(let i=x;i<x+width;i+=3)for(let j=y;j<y+height;j+=3){
@@ -156,6 +192,7 @@ async function hudStrip(frame,read,pick){
   if(!ring||!face||face.partial||face.id!==pick.char||face.err>=47||face.gap<=(face.err<38?5:9)||
     (pick.noTunings?!read.empty:icons.length!==2||!icons.every(ic=>ic&&ic.err<49&&ic.gap>4)||icons[0].id===icons[1].id||
     bKey(pick.char,icons.map(i=>i.id))!==pick.build))return null;
+  frame=frame.game||frame;
   const canvas=document.createElement('canvas');canvas.width=288;canvas.height=128;
   const g=canvas.getContext('2d',{alpha:false}),s=frame.height/1000;
   g.fillStyle='#101014';g.fillRect(0,0,288,128);
@@ -177,6 +214,7 @@ async function hudStrip(frame,read,pick){
 }
 // Reuse the verified strip even if the game hid the tuning icons on revive.
 async function badgeStrip(frame,strip){
+  frame=frame.game||frame;
   const canvas=document.createElement('canvas');canvas.width=384;canvas.height=128;
   const g=canvas.getContext('2d',{alpha:false}),s=frame.height/1000;
   g.fillStyle='#101014';g.fillRect(0,0,384,128);
@@ -431,11 +469,87 @@ async function labConfirm(j){
 // Retain only a short-lived link to an unfinished automatic Rating capture.
 // The queue is still recoverable if Rating never comes back or the app exits.
 let ratingRetry;
-function dropRatingRetry(){
+function dropRatingRetry(keep){
   if(!ratingRetry)return;
-  clearTimeout(ratingRetry.timer);
-  if(live.result===retryMessage)live.result=ratingRetry.q.note;
+  const {q,timer}=ratingRetry;
+  clearTimeout(timer);
+  if(live.result===retryMessage)live.result=q.note;
   ratingRetry=null;
+  if(keep!==true&&q.ready)saveFromTimeline(q);
+}
+
+/* ---------- when the results screen wasn't read ----------
+   The live counters already have damage, K.O.s and assists. Use them for whatever the Rating
+   tab didn't settle. They can't show who won, so without any Rating read the match waits in
+   the list for that one answer. These matches stay on this PC. */
+function timelineStats(run,char){
+  if(!run?.fields||!char||run.char!==char)return null;
+  const [dmg,kos,koAssists]=run.fields.map(f=>Number.isInteger(f?.value)?f.value:null);
+  if(dmg===null&&kos===null)return null;
+  const last=Math.max(...run.fields.map(f=>f?.last||0));
+  return {dmg,kos,koAssists,secs:run.origin&&last>run.origin?Math.round((last-run.origin)/1000):0};
+}
+// Is the timeline good enough to save without asking? Not when the counters were mostly
+// unreadable, went quiet before your own HUD did, or stopped in the middle of a big jump.
+function timelineFault(run,t){
+  if(!t||t.dmg===null||t.kos===null)return 'a counter was never read';
+  if(t.kos>0&&!t.dmg)return 'the numbers don\'t add up';
+  if(run.looks>=20&&run.hits<run.looks*.3)return 'the counters were hard to read';
+  // Either counter can be stuck while the other one keeps going.
+  if(run.fields.slice(0,2).some(f=>f.refused>2))return 'a counter jumped too far to trust';
+  const last=Math.min(...run.fields.slice(0,2).map(f=>f.last||0));
+  if(run.own-last>25000)return 'the counters were lost before the end';
+  const [d,k]=run.fields;
+  if(d.pending-d.value>1400||k.pending-k.value>1)return 'the last numbers weren\'t confirmed';
+  return '';
+}
+async function saveFromTimeline(q){
+  if(!S.queue?.includes(q)||typeof q.win!=='boolean'&&!q.noResult||!byId(q.char)||!(q.secs>0))return;
+  const m={id:q.id,char:q.char,mode:q.mode||'Unranked',win:q.win===true,kos:q.kos,dmg:q.dmg,rec:q.rec??null,secs:q.secs,est:!!q.est,at:q.at,shots:0,
+    build:q.build&&buildOf(q.build)?.char===q.char?q.build:null};
+  if(typeof q.win!=='boolean')m.noResult=true;
+  if(q.timeline)m.timeline=true;
+  if(Number.isInteger(q.koAssists)&&q.koAssists>=0&&q.koAssists<=99)m.koAssists=q.koAssists;
+  const perf=LiveCounters.finish(q.performance,m);
+  if(perf)m.performance=perf;
+  S.matches=[...S.matches.filter(x=>x.id!==m.id),m];
+  S.queue=S.queue.filter(x=>x!==q);
+  try{
+    const status=await API.save('matches',S.matches,{local:m.id,reason:q.reason||'Local only: saved from the timeline.'});
+    if(status)labSharing(status);
+  }catch(e){return saveErr(e)}
+  saveState();render();
+  if(!S.queue.length)API.attention?.(false).catch(()=>{});
+  live.saved={id:m.id,name:label(byId(m.char)),at:Date.now(),receipt:labReceipt(m.id)};
+  live.result='';
+  toast('Logged to '+live.saved.name+(q.timeline?' from the timeline':'')+' · '+live.saved.receipt);
+  labDraw();
+}
+// A match that went back to the menus without its Rating tab ever being seen.
+let missed=null;
+function dropMissed(){if(missed){clearTimeout(missed.timer);missed=null}}
+function holdMissed(match,now=Date.now()){
+  if(missed)flushMissed();
+  if(!match.run||auto.results===false||auto.autoSave===false)return;
+  missed={match:{...match,mode:S.mode},at:now,timer:setTimeout(flushMissed,45000)};
+}
+function flushMissed(){
+  const held=missed;dropMissed();
+  if(!held)return;
+  const {run,queue,tier,pick}=held.match,t=timelineStats(run,run.char);
+  if(!t||!(t.dmg>0||t.kos>0)||t.secs<90||queue?.mode==='Other'||!queue&&!tier&&!t.kos)return;
+  const q={id:newId(),char:run.char,mode:queue?.mode||(tier?'Ranked':held.match.mode),win:null,kos:t.kos,dmg:t.dmg,rec:null,secs:t.secs,est:true,at:held.at,
+    filled:{kos:t.kos!==null,dmg:t.dmg!==null},build:pick?.char===run.char&&pick.build||null,koAssists:t.koAssists??undefined,performance:run,timeline:true};
+  const fault=timelineFault(run,t);
+  S.queue=[...(S.queue||[]),q];
+  if(!fault){
+    q.noResult=true;q.reason='Local only: results skipped, saved from the timeline.';
+    saveFromTimeline(q);return;
+  }
+  q.fault=true;q.note='Results skipped, and '+fault+'. Check the numbers.';
+  saveState();renderQueue();
+  notify(`Results missed: ${label(byId(q.char))} · ${q.kos??'?'} KOs · ${q.dmg!=null?q.dmg.toLocaleString():'?'} damage. The timeline looks off, so open the tracker and check the numbers.`);
+  API.attention?.(true).catch(()=>{});
 }
 const retryMessage='Waiting for a clearer Rating screen.';
 function holdRating(draft,q,rows){
@@ -455,7 +569,7 @@ function holdRating(draft,q,rows){
     if(direct.length&&direct.every(r=>r[key]===direct[0][key]))checks[key]=direct[0][key];
   }
   ratingRetry={q,p,checks,source:det.src,diag:draft.diag,until,count:(draft.retryCount||0)+1,
-    diagnosis:live.diagnosis,timer:setTimeout(dropRatingRetry,until-Date.now())};
+    diagnosis:live.diagnosis,timer:setTimeout(()=>dropRatingRetry(),until-Date.now())};
   // A normal completed result waits for the screen to disappear. A partial
   // result needs another burst even if Rating is still visible.
   if(det.phase==='cooldown'){det.phase='watching';det.hits=0}
@@ -469,11 +583,14 @@ function retryConflict(draft,rows){
 function takeRatingRetry(){
   const r=ratingRetry;
   if(!r)return;
-  dropRatingRetry();
+  dropRatingRetry(true);
   if(Date.now()>=r.until||det.src!==r.source||!S.queue?.includes(r.q)||
      !window.labAllowCrop||!auto.detect||auto.results===false||auto.autoSave===false||
      auto.pickChar===false||auto.pickBuild===false||!bOn()||context.queue||
-     context.pick||context.faces||labPick||context.awaiting||D||!$('#logOv').hidden)return;
+     context.pick||context.faces||labPick||context.awaiting||D||!$('#logOv').hidden){
+    if(r.q.ready)saveFromTimeline(r.q);
+    return;
+  }
   return r;
 }
 
@@ -539,13 +656,13 @@ function renderQueue(){
   const q=S.queue||[],box=$('#queue');if(!box)return;
   box.hidden=!q.length;if(!q.length){box.innerHTML='';return}
   box.innerHTML=`<p class="qh"><b>${q.length} match${q.length>1?'es':''} to check</b> <span class="mute">Review pending, so ${q.length>1?'these weren\'t':'it wasn\'t'} saved yet.</span></p>`+
-    q.map(m=>{const c=byId(m.char);return `<div class="qi">${c?pt(c,30):''}<span class="qt"><b>${esc(c?label(c):'Unknown character')}</b> ${m.win===true?'Champion':m.win===false?'Not champion':'?'} · ${m.kos??'?'} KOs · ${m.dmg!=null?m.dmg.toLocaleString():'?'} damage · ${m.est?'Time unconfirmed':fmtClock(m.secs||0)} · ${esc(m.mode||'Unranked')}${m.note?"<br><small>"+esc(m.note.split(" In-game HUD:")[0])+"</small>":""}</span><button class="btn" type="button" data-a="qOpen:${esc(m.id)}">Check</button><button class="link" type="button" data-a="qDrop:${esc(m.id)}">Discard</button></div>`}).join('');
+    q.map(m=>{const c=byId(m.char);return `<div class="qi">${c?pt(c,30):''}<span class="qt"><b>${esc(c?label(c):'Unknown character')}</b> ${m.win===true?'Champion':m.win===false?'Not champion':'?'} · ${m.kos??'?'} KOs · ${m.dmg!=null?m.dmg.toLocaleString():'?'} damage · ${m.est?'Time unconfirmed':fmtClock(m.secs||0)} · ${esc(m.mode||'Unranked')}${m.note?"<br><small>"+esc(m.note.split(" In-game HUD:")[0])+"</small>":""}</span>${m.timeline&&!m.fault&&m.win==null&&c&&m.secs>0?`<button class="btn" type="button" data-a="qWin:${esc(m.id)}">Champion</button><button class="btn" type="button" data-a="qLoss:${esc(m.id)}">Not champion</button><button class="link" type="button" data-a="qOpen:${esc(m.id)}">Edit</button>`:`<button class="btn" type="button" data-a="qOpen:${esc(m.id)}">Check</button>`}<button class="link" type="button" data-a="qDrop:${esc(m.id)}">Discard</button></div>`}).join('');
 }
 function renderCareer(){
   $('#modeSeg').innerHTML=['All',...MODES].map(m=>`<button type="button" data-mode="${m}" aria-pressed="${ui.filter===m}">${m==='All'?'All modes':m}</button>`).join('');
-  $('#careerUpload').innerHTML=uploadFilter(S.matches);
+  $('#careerUpload').innerHTML=uploadFilter(S.matches)+(currentSeason()?'<button class="btn" type="button" data-a="seasonCard">Season report</button>':'');
   const list=fm(),A=agg(list);
-  $('#tot').innerHTML=[[fmtDur(A.secs),'Time played'],[A.n.toLocaleString(),'Matches'],[A.wins.toLocaleString(),'Wins'],[pct(A.wins,A.n),'Win rate'],[nI(A.kos[0]),'KOs'],[nI(A.rec[0]),'Teammate recovery points']].map(([v,l])=>`<div><b>${esc(v)}</b><span>${l}</span></div>`).join('');
+  $('#tot').innerHTML=[[fmtDur(A.secs),'Time played'],[A.n.toLocaleString(),'Matches'],[A.wins.toLocaleString(),'Wins'],[pct(A.wins,A.known),'Win rate'],[nI(A.kos[0]),'KOs'],[nI(A.rec[0]),'Teammate recovery points']].map(([v,l])=>`<div><b>${esc(v)}</b><span>${l}</span></div>`).join('');
   const rs={};for(const m of list){const r=byId(m.char)?.role;if(r)rs[r]=(rs[r]||0)+(m.secs||0)}
   const rt=Object.values(rs).reduce((t,v)=>t+v,0);
   $('#roles').innerHTML=rt?Object.keys(ROLES).filter(r=>rs[r]).map(r=>`<i style="width:${rs[r]/rt*100}%;background:${ROLES[r][1]}"></i>`).join(''):'';
@@ -554,11 +671,11 @@ function renderCareer(){
   const rows=[...by].map(([id,ms])=>({id,c:byId(id)||{id,name:'Unknown character',alt:'',role:''},a:agg(ms),ms,...careerMetrics(ms)}));
   $('#careerPhases').innerHTML=phaseBoard(rows,phaseLink);
   const extra=['early','mid','late','deaths','avgDeaths','revives'].includes(ui.sort);
-  const met=extra?r=>r[ui.sort]??-1:{time:r=>r.a.secs,surv:r=>avg(r.a.surv)??-1,n:r=>r.a.n,wins:r=>r.a.wins,wr:r=>r.a.wins/r.a.n,kos:r=>avg(r.a.kos)??-1,dmg:r=>avg(r.a.dmg)??-1,rec:r=>avg(r.a.rec)??-1}[ui.sort];
-  const show=extra?r=>ui.sort==="avgDeaths"?r.avgDeaths?.toFixed(2)??"-":nI(r[ui.sort]):{time:r=>fmtDur(r.a.secs),surv:r=>avg(r.a.surv)!=null?fmtClock(avg(r.a.surv)):'–',n:r=>r.a.n,wins:r=>r.a.wins,wr:r=>pct(r.a.wins,r.a.n),kos:r=>n1(avg(r.a.kos)),dmg:r=>nI(avg(r.a.dmg)),rec:r=>nI(avg(r.a.rec))}[ui.sort];
+  const met=extra?r=>r[ui.sort]??-1:{time:r=>r.a.secs,surv:r=>avg(r.a.surv)??-1,n:r=>r.a.n,wins:r=>r.a.wins,wr:r=>r.a.known?r.a.wins/r.a.known:-1,kos:r=>avg(r.a.kos)??-1,dmg:r=>avg(r.a.dmg)??-1,rec:r=>avg(r.a.rec)??-1}[ui.sort];
+  const show=extra?r=>ui.sort==="avgDeaths"?r.avgDeaths?.toFixed(2)??"-":nI(r[ui.sort]):{time:r=>fmtDur(r.a.secs),surv:r=>avg(r.a.surv)!=null?fmtClock(avg(r.a.surv)):'–',n:r=>r.a.n,wins:r=>r.a.wins,wr:r=>pct(r.a.wins,r.a.known),kos:r=>n1(avg(r.a.kos)),dmg:r=>nI(avg(r.a.dmg)),rec:r=>nI(avg(r.a.rec))}[ui.sort];
   rows.sort((x,y)=>met(y)-met(x)||y.a.secs-x.a.secs);
   if(!rows.length){
-    $('#bl').innerHTML=`<li class="empty">${ui.uploadOnly?'No community uploads for this selection.':S.matches.length?'No matches in this mode yet.':'No matches yet. Start one above and your characters will chart here, ranked by time played.'}</li>`;
+    $('#bl').innerHTML=`<li class="empty">${ui.uploadOnly?'No community uploads for this selection.':S.matches.length?'No matches for this selection yet.':'No matches yet. Start one above and your characters will chart here, ranked by time played.'}</li>`;
     $('#det').innerHTML='<p class="mute">Pick a character on the billboard to see their full stats.</p>';return;
   }
   if(!by.has(ui.sel))ui.sel=rows[0].id;
@@ -566,19 +683,19 @@ function renderCareer(){
   $('#bl').innerHTML=rows.map((r,i)=>`<li><button type="button" data-sel="${esc(r.id)}" aria-current="${r.id===ui.sel}">
     <span class="rk">${i+1}</span>${pt(r.c,44)}<span class="bn">${esc(r.c.name)}${r.c.alt?` <small>· ${esc(r.c.alt)}</small>`:''}</span><span class="bv">${esc(show(r))}</span>
     <span class="bar"><i style="width:${Math.max(met(r),0)/mx*100}%;background:${ROLES[r.c.role]?.[1]||'var(--mute)'}"></i></span>
-    <span class="bs">${r.a.n} ${r.a.n===1?'match':'matches'} · ${pct(r.a.wins,r.a.n)} wins · ${n1(avg(r.a.kos))} KOs a match</span></button></li>`).join('');
+    <span class="bs">${r.a.n} ${r.a.n===1?'match':'matches'} · ${pct(r.a.wins,r.a.known)} wins · ${n1(avg(r.a.kos))} KOs a match</span></button></li>`).join('');
   renderDetail(rows.find(r=>r.id===ui.sel));
 }
 function renderDetail(r){
   const a=r.a,c=r.c,recent=[...r.ms].sort((x,y)=>x.at-y.at).slice(-20);
-  const cells=[[a.n,'Matches'],[a.wins,'Champion wins'],[pct(a.wins,a.n),'Win rate'],[n1(avg(a.kos)),'KOs per match'],[nI(a.kos[1]?a.kos[0]:null),'Total KOs'],[nI(a.bestK),'Best KOs'],[nI(avg(a.dmg)),'Damage per match'],[nI(a.dmg[1]?a.dmg[0]:null),'Total damage'],[nI(a.bestD),'Best damage'],[nI(avg(a.rec)),'Teammate recovery points per match'],[nI(a.rec[1]?a.rec[0]:null),'Total Teammate recovery points'],[nI(a.bestR),'Best Teammate recovery points']];
+  const cells=[[a.n,'Matches'],[a.wins,'Champion wins'],[pct(a.wins,a.known),'Win rate'],[n1(avg(a.kos)),'KOs per match'],[nI(a.kos[1]?a.kos[0]:null),'Total KOs'],[nI(a.bestK),'Best KOs'],[nI(avg(a.dmg)),'Damage per match'],[nI(a.dmg[1]?a.dmg[0]:null),'Total damage'],[nI(a.bestD),'Best damage'],[nI(avg(a.rec)),'Teammate recovery points per match'],[nI(a.rec[1]?a.rec[0]:null),'Total Teammate recovery points'],[nI(a.bestR),'Best Teammate recovery points']];
   lifeCells(cells,r);
   $('#det').innerHTML=`<div class="dtop">${pt(c,72)}<div><div class="who">${chip(c)}${c.alt?`<span class="mute">${esc(c.alt)}</span>`:c.role?'<span class="mute">Original</span>':''}</div>
   <h3 class="comic c2" style="margin-top:8px">${esc(c.name)}</h3></div></div>
   <div class="bigt">${fmtDur(a.secs)}</div><div class="lbl">time played${a.est?` · ${a.est} of ${a.n} ${a.n===1?'match':'matches'} estimated`:''}${avg(a.surv)!=null?` · <b style="color:var(--ink)">${fmtClock(avg(a.surv))}</b> survived per match`:''}</div>
   <div class="grid">${cells.map(([v,l])=>`<div><b>${esc(v)}</b><span>${l}</span></div>`).join('')}</div>
   <span class="lbl">Last ${recent.length} ${recent.length===1?'match':'matches'}, oldest first (yellow = champion)</span>
-  <div class="form" role="img" aria-label="${recent.filter(m=>m.win).length} champion wins in the last ${recent.length} matches">${recent.map(m=>`<i class="${m.win?'w':''}" title="${m.win?'Champion':'Not champion'}"></i>`).join('')}</div>
+  <div class="form" role="img" aria-label="${recent.filter(m=>m.win).length} champion wins in the last ${recent.length} matches">${recent.map(m=>`<i class="${m.noResult?'na':m.win?'w':''}" title="${champText(m)}"></i>`).join('')}</div>
   <div class="dacts"><a class="btn pri" href="#hero-${esc(c.id)}" style="color:var(--accInk)">Open full character page</a></div>`;
 }
 function renderLast(){
@@ -587,7 +704,7 @@ function renderLast(){
   const c=byId(m.char)||{id:m.char,name:'Unknown character',alt:'',role:''},f=v=>v==null?'–':Number(v).toLocaleString();
   const ago=Date.now()-m.at,when=ago<60000?'just now':ago<3600000?Math.round(ago/60000)+' min ago':ago<43200000?Math.round(ago/3600000)+' h ago':new Date(m.at).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
   box.hidden=false;
-  box.innerHTML=`<span class="lbl mute sm">Last match</span>${lifeText(m)?'<span>'+lifeText(m)+'</span>':''}<span class="receipt" data-local="${esc(m.id)}">${esc(labReceipt(m.id))}</span><div class="who">${pt(c,40)}<b>${esc(label(c))}</b>${m.win?'<span class="chip" style="color:var(--acc)">Champion</span>':'<span class="mute sm">Not champion</span>'}</div>
+  box.innerHTML=`<span class="lbl mute sm">Last match</span>${lifeText(m)?'<span>'+lifeText(m)+'</span>':''}<span class="receipt" data-local="${esc(m.id)}">${esc(labReceipt(m.id))}</span><div class="who">${pt(c,40)}<b>${esc(label(c))}</b>${m.noResult?'<span class="mute sm">Champion: N/A</span>':m.win?'<span class="chip" style="color:var(--acc)">Champion</span>':'<span class="mute sm">Not champion</span>'}</div>
     <div class="lmst"><span><b>${f(m.kos)}</b>KOs</span>${assistText(m)?'<span><b>'+assistText(m)+'</b>KO assists</span>':''}<span><b>${f(m.dmg)}</b>damage</span><span><b>${f(m.rec)}</b>Teammate recovery points</span><span><b>${m.est?'~':''}${fmtClock(m.secs)}</b>${esc(m.mode||'Unranked')}</span>${bOn()&&buildOf(m.build)?`<span class="lmb" title="${esc(bLabel(buildOf(m.build)))}">${bIcons(buildOf(m.build),38)}</span>`:''}<span>${esc(when)}</span></div>
     <div class="rowb"><button class="link" type="button" data-edit="${esc(m.id)}">Edit</button><button class="link" type="button" data-del="${esc(m.id)}">Delete</button></div>${gameplayPlot(matchTrace(m),m.dmg,m.kos)}`;
 }
@@ -595,8 +712,8 @@ function histTable(list,n,moreAct,showChar,showBuild){
   const f=v=>v==null?'':Number(v).toLocaleString();
   return `<div class="scroll"><table class="stack"><thead><tr><th>When</th>${showChar?'<th>Character</th>':''}${showBuild?'<th>Build</th>':''}<th>Mode</th><th>Result</th><th class="n">KOs</th><th class="n">KO assists</th><th class="n">Damage</th><th class="n">Teammate recovery points</th><th class="n">Time</th><th><span class="mute">Edit</span></th></tr></thead><tbody>${list.slice(0,n).map(m=>`<tr>
     <td><small class="receipt" data-local="${esc(m.id)}">${esc(labReceipt(m.id))}</small>${esc(new Date(m.at).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</td>
-    ${showChar?`<td>${esc(label(byId(m.char)))}</td>`:''}${showBuild?`<td title="${esc(bLabel(buildOf(m.build)))}">${buildOf(m.build)?bIcons(buildOf(m.build),42):'<span class="mute">–</span>'}</td>`:''}<td>${esc(m.mode||'Unranked')}</td>
-    <td class="${m.win?'w':'mute'}">${m.win?'Champion':'–'}${lifeText(m)?'<br><small>'+lifeText(m)+'</small>':''}</td><td class="n">${f(m.kos)}</td><td class="n">${assistText(m)||"&ndash;"}</td><td class="n">${f(m.dmg)}</td><td class="n">${f(m.rec)}</td>
+    ${showChar?`<td>${esc(label(byId(m.char)))}</td>`:''}${showBuild?`<td title="${esc(bLabel(buildOf(m.build)))}">${buildOf(m.build)?bIcons(buildOf(m.build),42):'<span class="mute">–</span>'}</td>`:''}<td>${esc(m.mode||'Unranked')}${m.timeline?'<br><small class="mute">From timeline</small>':''}</td>
+    <td class="${m.win?'w':'mute'}">${m.noResult?'N/A':m.win?'Champion':'–'}${lifeText(m)?'<br><small>'+lifeText(m)+'</small>':''}</td><td class="n">${f(m.kos)}</td><td class="n">${assistText(m)||"&ndash;"}</td><td class="n">${f(m.dmg)}</td><td class="n">${f(m.rec)}</td>
     <td class="n" title="${m.est?'Estimated':''}">${m.est?'~':''}${fmtClock(m.secs)}</td>
     <td><div class="rowb"><button class="link" type="button" data-edit="${esc(m.id)}">Edit</button><button class="link" type="button" data-del="${esc(m.id)}">Delete</button></div></td></tr>${historyGraph(m,9+Number(!!showChar)+Number(!!showBuild))}`).join('')}</tbody></table></div>
     ${list.length>n?(moreAct?`<p class="more"><button class="btn" type="button" data-a="${moreAct}">Show more (${list.length-n} left)</button></p>`:`<p class="sm mute" style="margin-top:10px">Showing your ${n} most recent matches. All ${list.length} still count in every stat above.</p>`):''}
@@ -644,7 +761,7 @@ function renderHero(id){
   </div>`;
   if(!mine.length){box.innerHTML=h+`<p class="empty">No matches as ${esc(label(c))} yet. Hit "Play as", then screenshot the results of your next match.</p>`+(bon?buildsSection(c,byMode):'');return}
   const recent=[...list].sort((x,y)=>x.at-y.at).slice(-20);
-  const cells=[[a.n,'Matches'],[a.wins,'Champion wins'],[pct(a.wins,a.n),'Win rate'],[n1(avg(a.kos)),'KOs per match'],[nI(a.kos[1]?a.kos[0]:null),'Total KOs'],[nI(a.bestK),'Best KOs'],[nI(avg(a.dmg)),'Damage per match'],[nI(a.dmg[1]?a.dmg[0]:null),'Total damage'],[nI(a.bestD),'Best damage'],[nI(avg(a.rec)),'Teammate recovery points per match'],[nI(a.rec[1]?a.rec[0]:null),'Total Teammate recovery points'],[nI(a.bestR),'Best Teammate recovery points']];
+  const cells=[[a.n,'Matches'],[a.wins,'Champion wins'],[pct(a.wins,a.known),'Win rate'],[n1(avg(a.kos)),'KOs per match'],[nI(a.kos[1]?a.kos[0]:null),'Total KOs'],[nI(a.bestK),'Best KOs'],[nI(avg(a.dmg)),'Damage per match'],[nI(a.dmg[1]?a.dmg[0]:null),'Total damage'],[nI(a.bestD),'Best damage'],[nI(avg(a.rec)),'Teammate recovery points per match'],[nI(a.rec[1]?a.rec[0]:null),'Total Teammate recovery points'],[nI(a.bestR),'Best Teammate recovery points']];
   const metrics=careerMetrics(list);
   lifeCells(cells,metrics);
   const assists=list.map(m=>m.koAssists).filter(Number.isInteger);
@@ -663,7 +780,7 @@ function renderHero(id){
     <span class="lbl" style="display:block;margin-top:16px">Average time survived</span><div class="midt">${avg(a.surv)!=null?fmtClock(avg(a.surv)):'–'}</div>
     <p class="lbl">${a.surv[1]?`per match, from ${a.surv[1]} ${a.surv[1]===1?'match':'matches'}${a.est?' (estimates left out)':''}`:'Add a results screenshot to see it'}</p>
     <p class="lbl" style="margin-top:18px">Last ${recent.length} ${recent.length===1?'match':'matches'}, oldest first (yellow = champion)</p>
-    <div class="form" role="img" aria-label="${recent.filter(m=>m.win).length} champion wins in the last ${recent.length} matches">${recent.map(m=>`<i class="${m.win?'w':''}" title="${m.win?'Champion':'Not champion'}"></i>`).join('')}</div></div>
+    <div class="form" role="img" aria-label="${recent.filter(m=>m.win).length} champion wins in the last ${recent.length} matches">${recent.map(m=>`<i class="${m.noResult?'na':m.win?'w':''}" title="${champText(m)}"></i>`).join('')}</div></div>
     <div class="hgrid2">${cells.map(([v,l])=>`<div><b>${esc(v)}</b><span>${l}</span></div>`).join('')}</div></div>`;
   h+=phaseBoard([metrics],null,{single:true});
   h+='<section id="careerTime" class="match-time"></section>';
@@ -750,7 +867,7 @@ function buildRows(char,list){
   const none=by.get('none')||[];
   return {rows,none:none.length?{id:'none',b:null,ms:none,a:agg(none)}:null,hidden:charBuilds(char,true).filter(b=>b.hide).length};
 }
-const BMET={n:['Matches',a=>a.n,a=>a.n.toLocaleString()],wr:['Win rate',a=>a.n?a.wins/a.n:-1,a=>pct(a.wins,a.n)],kos:['KOs per match',a=>avg(a.kos)??-1,a=>n1(avg(a.kos))],
+const BMET={n:['Matches',a=>a.n,a=>a.n.toLocaleString()],wr:['Win rate',a=>a.known?a.wins/a.known:-1,a=>pct(a.wins,a.known)],kos:['KOs per match',a=>avg(a.kos)??-1,a=>n1(avg(a.kos))],
   dmg:['Damage per match',a=>avg(a.dmg)??-1,a=>nI(avg(a.dmg))],rec:['Teammate recovery points per match',a=>avg(a.rec)??-1,a=>nI(avg(a.rec))],surv:['Time survived per match',a=>avg(a.surv)??-1,a=>avg(a.surv)!=null?fmtClock(avg(a.surv)):'–']};
 const fewNote=n=>n?`only ${n} ${n===1?'match':'matches'}`:'no matches yet';
 function buildsSection(c,list){
@@ -783,7 +900,7 @@ function buildsSection(c,list){
   return h+'</div>';
 }
 function compareTable([L,R]){
-  const lines=[['Matches',a=>a.n,a=>a.n.toLocaleString(),v=>Math.round(v).toLocaleString(),0],['Win rate',a=>a.n?a.wins/a.n*100:null,a=>pct(a.wins,a.n),v=>Math.round(v)+'%',1],
+  const lines=[['Matches',a=>a.n,a=>a.n.toLocaleString(),v=>Math.round(v).toLocaleString(),0],['Win rate',a=>a.known?a.wins/a.known*100:null,a=>pct(a.wins,a.known),v=>Math.round(v)+'%',1],
     ['KOs per match',a=>avg(a.kos),a=>n1(avg(a.kos)),v=>n1(v),1],['Damage per match',a=>avg(a.dmg),a=>nI(avg(a.dmg)),v=>nI(v),1],
     ['Teammate recovery points per match',a=>avg(a.rec),a=>nI(avg(a.rec)),v=>nI(v),1],['Time survived per match',a=>avg(a.surv),a=>avg(a.surv)!=null?fmtClock(avg(a.surv)):'–',v=>fmtClock(v),1],
     ['Best KOs',a=>a.bestK,a=>nI(a.bestK),v=>nI(v),1],['Best damage',a=>a.bestD,a=>nI(a.bestD),v=>nI(v),1]];
@@ -970,7 +1087,7 @@ const reviewPanels=new Map();
 function openLog(edit,detected=undefined,quiet=false){
   if(D?.quiet){toast('Reading results. Please wait.');return false}
   $('#fErr').textContent='';
-  if(edit){D={...edit,edit:true,shots:[],filled:{},note:''}}
+  if(edit){D={...edit,edit:true,shots:[],filled:{},note:''};if(edit.noResult)D.win=null}
   else{
     const char=detected===undefined?S.last||null:detected?.char||null,av=avgSecs(char);
     D={id:newId(),char,mode:S.mode,win:null,kos:null,dmg:null,rec:null,secs:Math.round(av.secs),est:true,shots:[],filled:{},note:estNote(av),build:detected===undefined?(bOn()?curBuild(char):null):detected?.build||null};
@@ -981,7 +1098,7 @@ function openLog(edit,detected=undefined,quiet=false){
   D.quiet=quiet;fillForm();if(!quiet)open('logOv');
 }
 function openQueued(id){
-  if(ratingRetry?.q.id===id)dropRatingRetry();
+  if(ratingRetry?.q.id===id)dropRatingRetry(true);
   const q=(S.queue||[]).find(x=>x.id===id);if(!q)return;
   if(D?.quiet||!$('#logOv').hidden)return toast('Finish the match that is open first.');
   openLog();
@@ -1004,7 +1121,7 @@ function fillForm(){
   const c=byId(D.char);
   $('#fPt').innerHTML=c?pt(c,44):'';$('#fChar').textContent=c?label(c):'Pick a character';$('#fRole').innerHTML=c?chip(c):'';$('#fChange').textContent=c?'Change':'Pick';
   $('#fRes').className='res'+(D.filled.win?' filled':'');
-  $('#fRes').innerHTML=`<button type="button" class="win" data-win="1" aria-pressed="${D.win===true}">Champion</button><button type="button" data-win="0" aria-pressed="${D.win===false}">Not champion</button>`;
+  $('#fRes').innerHTML=`<button type="button" class="win" data-win="1" aria-pressed="${D.win===true}">Champion</button><button type="button" data-win="0" aria-pressed="${D.win===false}">Not champion</button>${D.timeline?`<button type="button" data-win="na" aria-pressed="${D.win===null}">N/A</button>`:''}`;
   for(const [k,id] of [['kos','#fK'],['dmg','#fD'],['rec','#fH']]){const el=$(id);el.value=D[k]??'';el.classList.toggle('filled',!!D.filled[k])}
   $('#fMin').value=Math.floor(D.secs/60);$('#fSec').value=Math.round(D.secs%60);
   $('#fMode').innerHTML=MODES.map(m=>`<button type="button" data-fmode="${m}" aria-pressed="${(D.mode||'Unranked')===m}">${m}</button>`).join('');
@@ -1056,14 +1173,16 @@ async function saveLog(proof=null){
   const err=t=>{$('#fErr').textContent=t};
   if(!validEdit())return;
   if(!D.char)return err('Pick the character you played.');
-  if(typeof D.win!=='boolean')return err('Pick whether you were champion.');
+  if(typeof D.win!=='boolean'&&!D.timeline)return err('Pick whether you were champion.');
   const v={};for(const [k,id,n] of [['kos','#fK','KOs'],['dmg','#fD','Damage'],['rec','#fH','Teammate recovery points']]){v[k]=readNum(id);if(Number.isNaN(v[k]))return err(n+' has to be a whole number, 0 or more.')}
   const mi=readNum('#fMin'),se=readNum('#fSec');
   if(Number.isNaN(mi)||Number.isNaN(se)||(se??0)>59)return err('Match time needs whole minutes and 0–59 seconds.');
   const secs=(mi||0)*60+(se||0);
   if(!secs)return err('Match time can\'t be zero.');
-  const m={id:D.id,char:D.char,mode:D.mode||'Unranked',win:D.win,kos:v.kos,dmg:v.dmg,rec:v.rec,secs,est:!!D.est,at:D.at||Date.now(),shots:(D.shotsN||0)+D.shots.length,
+  const m={id:D.id,char:D.char,mode:D.mode||'Unranked',win:D.win===true,kos:v.kos,dmg:v.dmg,rec:v.rec,secs,est:!!D.est,at:D.at||Date.now(),shots:(D.shotsN||0)+D.shots.length,
     build:D.build&&buildOf(D.build)?.char===D.char?D.build:null};
+  if(D.win===null)m.noResult=true;
+  if(D.timeline)m.timeline=true;
   if(Number.isInteger(D.koAssists)&&D.koAssists>=0&&D.koAssists<=99){
     m.koAssists=D.koAssists;
     if(proof?.char===m.char)proof.koAssists=m.koAssists;
@@ -1242,6 +1361,7 @@ async function readShots(){
                 continue;
               }
             }
+            if(burst)modeFromMatch(r,myD.labPick);
             res.push(r);note(r);
             if(burst&&D===myD){myD.ratingReads=res.length;myD.recheck=ratingIssue(res).split(':')[0];labDraw()}
           }else{
@@ -1307,6 +1427,13 @@ async function readShots(){
     D.koAssists=LiveCounters.finalAssists(res,!myD.detect);
     if(D.koAssists===0&&D.performance?.fields?.[2]?.value>0)delete D.koAssists;
     const found=res.some(r=>r.found);let got=0;const bits=[];
+    // Damage and K.O.s only go up, so a Rating number below the live counter was misread.
+    const counters=myD.detect&&!fallback?timelineStats(myD.performance,myD.char):null,counted=[];
+    const fromCounter=(k,p)=>{
+      const v=counters?.[k==='damage'?'dmg':k],sure=sureOf(k);
+      if(v==null||sure!=null&&!(sure===0&&v>0)||p&&!p.zero&&p.v>=v&&!MHURReader.tooBig(k,p.v))return p;
+      counted.push(k);return {v};
+    };
     if(myD.detect&&found){
       // Same numbers as a match auto-detect just read, or one saved in the last 30 minutes:
       // it's the same results screen seen again (say, after a look at the Missions tab), so skip it.
@@ -1319,8 +1446,9 @@ async function readShots(){
       const champ=ratingVote(res,'champion')??(res.some(r=>r.champion===true)?true:res.some(r=>r.champion===false)?false:null);
       if(champ!=null){D.win=champ;D.filled.win=true;got++}
       const missing=[],zeroed=[];
-      for(const [k,f] of [['kos','kos'],['damage','dmg'],['recovered','rec']]){const p=val(k);if(p){D[f]=p.v;D.filled[f]=true;got++;if(p.zero)zeroed.push(k)}else missing.push(k)}
+      for(const [k,f] of [['kos','kos'],['damage','dmg'],['recovered','rec']]){const p=k==='recovered'?val(k):fromCounter(k,val(k));if(p){D[f]=p.v;D.filled[f]=true;got++;if(p.zero)zeroed.push(k)}else missing.push(k)}
       const mode=ratingVote(res,'mode')??pick('mode')?.v;if(mode&&!myD.edit)D.mode=mode;
+      else if(!myD.edit&&myD.labPick?.queue?.mode)D.mode=myD.labPick.queue.mode;
       const sv=val('survived')?.v;if(sv>0&&sv<3*3600){D.secs=sv;D.est=false;D.note='';D.filled.secs=true}
       bits.push('Filled in from your screenshot. Check the highlighted numbers, then save.');
       let check;
@@ -1328,7 +1456,7 @@ async function readShots(){
         // Only mention numbers it actually went with, and name the ones it couldn't confirm.
         const used={};for(const f in OK)used[f]=val(f)?.v;
         for(const n of new Set(res.flatMap(r=>Object.keys(FIX).filter(f=>r[FIX[f]]&&r[f]===used[f]&&!res.some(o=>o[OK[f]]&&!o[FIX[f]]&&o[f]===used[f])).map(f=>r.notes.find(n=>n.includes(FIXNOTE[f])))).filter(Boolean)))bits.push(n);
-        check=['kos','damage','recovered','survived'].filter(f=>used[f]!=null&&sureOf(f)==null).map(f=>({kos:'KOs',damage:'damage',recovered:'Teammate recovery points',survived:'match time'}[f]));
+        check=['kos','damage','recovered','survived'].filter(f=>used[f]!=null&&sureOf(f)==null&&!counted.includes(f)).map(f=>({kos:'KOs',damage:'damage',recovered:'Teammate recovery points',survived:'match time'}[f]));
       }else{
         for(const n of new Set(res.flatMap(r=>r.notes)))bits.push(n);
         check=[...new Set(res.flatMap(r=>r.check))].map(k=>({kos:'KOs',dmg:'damage',rec:'Teammate recovery points',surv:'match time'}[k])).filter(Boolean);
@@ -1339,6 +1467,10 @@ async function readShots(){
       if(zeroed.length)bits.push('No '+zeroed.map(k=>({kos:'K.O.',recovered:'Teammate recovery points'}[k])).join(' or ')+' row on your results, so '+(zeroed.length>1?'both are':"it's")+' set to 0.');
       if(missing.length)bits.push("Couldn't see "+missing.map(k=>STAT[k]).join(' or ')+'. The list may have scrolled, so type it in.');
     }else bits.push("Couldn't find the stats in that image. Use a full-screen screenshot of the results screen's Rating tab (Steam's F12 or Win+Print Screen), or type them in.");
+    if(!found&&counters)for(const [k,f] of [['kos','kos'],['damage','dmg']]){const p=fromCounter(k,null);if(p){D[f]=p.v;D.filled[f]=true;got++}}
+    if(counters&&D.est&&counters.secs>=60){D.secs=counters.secs;D.note=''}
+    if(D.koAssists==null&&counters?.koAssists!=null)D.koAssists=counters.koAssists;
+    if(counted.length)bits.push('Used the timeline for '+counted.map(k=>STAT[k]).join(' and ')+'.');
     fillForm();
     st.className=got?'note':'mute';st.textContent=bits.join(' ');
     if(myD.diag)noteGame(myD.diag,auto.autoSave===false?'manual':'review',{local:myD.id,rows:res,panel:!!myD.labCrop,
@@ -1372,6 +1504,25 @@ async function readShots(){
         if(D.performance?.char===q.char)q.performance=D.performance;
         q.note=(reviewReason||(q.char?'Local only: result needs review.':'Local only: character unconfirmed.'))+' '+liveEvidence();
         if(res.some(r=>r.dmgFixed)&&!res.some(r=>r.dmgOk&&!r.dmgFixed))q.note+=' Check damage against the panel.';
+        // The counters cover damage and K.O.s, so a clear win or loss is all the Rating tab has to
+        // give. Anything else it wasn't sure of is left empty rather than guessed.
+        const wins=new Set(res.map(r=>r.champion).filter(v=>v!=null)),settled=ratingVote(res,'champion')!=null||wins.size===1;
+        if(counters&&!conflicting&&settled&&typeof q.win==='boolean'&&
+           [['kos','kos'],['damage','dmg']].every(([k,f])=>counted.includes(k)||sureOf(k)!=null&&sureOf(k)>=(counters[f]??0))){
+          q.ready=true;q.reason=reviewReason;
+          if(sureOf('recovered')==null)q.rec=null;
+          if(sureOf('survived')==null&&counters.secs>=60){q.secs=counters.secs;q.est=true}
+          q.timeline=!!counted.length||q.est;
+        }else if(counters&&!settled){
+          q.win=null;q.timeline=true;
+          // Nothing at all about champion: save it as N/A. Two different answers: ask.
+          if(!wins.size&&!conflicting&&!timelineFault(D.performance,counters)){
+            Object.assign(q,{ready:true,noResult:true,reason:'Local only: results not read, saved from the timeline.',
+              kos:Math.max(counters.kos,sureOf('kos')??0),dmg:Math.max(counters.dmg,sureOf('damage')??0)});
+            if(sureOf('recovered')==null)q.rec=null;
+            if(sureOf('survived')==null&&counters.secs>=60){q.secs=counters.secs;q.est=true}
+          }else q.fault=!!timelineFault(D.performance,counters);
+        }
         labResult(q.note);
         S.queue=[...(S.queue||[]).filter(item=>item.id!==q.id),q];
         saveState();
@@ -1382,6 +1533,7 @@ async function readShots(){
         }
         close('logOv');
         if(ratingRetry?.q===q){labResult(retryMessage);return}
+        if(q.ready){await saveFromTimeline(q);return}
         notify(`A match needs checking: ${label(byId(q.char))} · ${q.kos??'?'} KOs · ${q.dmg!=null?q.dmg.toLocaleString():'?'} damage. Open the tracker to check it.`);
         API.attention?.(true).catch(()=>{});
         return;
@@ -1417,6 +1569,7 @@ function close(id){
     $('#fSave').textContent='Save match';
     readCtl?.abort();readCtl=null;for(const img of $('#fShots').querySelectorAll('img'))URL.revokeObjectURL(img.src);$('#fShots').innerHTML='';D=null;renderMatch();if(det.pending){const f=det.pending;det.pending=null;setTimeout(()=>addShots(f,{auto:true,detect:true}),300)}}
   if(id==='pickOv')pickCb=null;
+  if(id==='tourOv')tourSeen();
   if(id==='buildOv')BD=null;
   if(id==='bpickOv')bpickChar=null;
   if(id==='cropOv'){CR=null;cropId=null}
@@ -1494,7 +1647,7 @@ $('#cSave').onclick=()=>{
 };
 $('#cDel').onclick=()=>{const id=cropId,undo=portraitUndo(id);close('cropOv');removePortrait(id);toast(portraitOf(id)&&DEF[id]&&!own(id)?'Back to the original picture':'Portrait removed',{label:'Undo',fn:undo})};
 /* ---------- share card ---------- */
-const NAMEK='rumble-career-share-name';let shareBlob=null,shTimer=null,shareGen=0;
+const NAMEK='rumble-career-share-name';let shareBlob=null,shTimer=null,shareGen=0,shareSeason=null;
 function rr(x,X,Y,W,H,R){x.beginPath();x.roundRect?x.roundRect(X,Y,W,H,R):x.rect(X,Y,W,H)}
 function fitText(x,t,maxW,weight,size,min,fam){let s=size;for(;s>min;s-=2){x.font=`${weight} ${s}px ${fam}`;if(x.measureText(t).width<=maxW)return s}x.font=`${weight} ${min}px ${fam}`;while(t.length>1&&x.measureText(t+'…').width>maxW)t=t.slice(0,-1);return t}
 async function drawCard(id,player){
@@ -1551,7 +1704,7 @@ async function drawCard(id,player){
   x.fillStyle='#000';x.fillText(nm,RX+9,NY+9);x.fillStyle=ACC;x.fillText(nm,RX+7,NY+7);
   x.lineJoin='round';x.lineWidth=6;x.strokeStyle='#000';x.strokeText(nm,RX,NY);x.fillStyle='#fff';x.fillText(nm,RX,NY);
   try{x.letterSpacing='0px'}catch(_){}
-  x.fillStyle=MUTE;x.font=`600 20px ${B}`;x.fillText((ui.filter==='All'?'All modes':ui.filter+' matches')+(ui.uploadOnly?' · Community uploads':''),RX,164);
+  x.fillStyle=MUTE;x.font=`600 20px ${B}`;x.fillText((ui.filter==='All'?'All modes':ui.filter+' matches')+(periodText()?' · '+periodText():'')+(ui.uploadOnly?' · Community uploads':''),RX,164);
   if(bline){
     // "Most used build  [icon][icon] Bunny Hop + Hyper Regeneration · costume". Too long: the
     // costume goes first, then the text gets a little smaller, then the name is cut.
@@ -1573,7 +1726,7 @@ async function drawCard(id,player){
   }
   const SH=bline?44:0;   // everything below moves down a little to make room for the build line
   // headline numbers
-  const head=[[fmtDur(a.secs),'Time played',ACC],[avg(a.surv)!=null?fmtClock(avg(a.surv)):'–','Survived per match',INK],[pct(a.wins,a.n),'Win rate',INK],[String(a.n),a.n===1?'Match':'Matches',INK]];
+  const head=[[fmtDur(a.secs),'Time played',ACC],[avg(a.surv)!=null?fmtClock(avg(a.surv)):'–','Survived per match',INK],[pct(a.wins,a.known),'Win rate',INK],[String(a.n),a.n===1?'Match':'Matches',INK]];
   // each column is as wide as its number or its label, whichever is wider
   const colW=(v,l)=>{x.font=`${DW} ${hs}px ${D}`;const vw=x.measureText(v).width;x.font=`500 18px ${B}`;return Math.max(vw,x.measureText(l).width,100)};
   let hs=72,gap=48;const tw=()=>head.reduce((t,[v,l])=>t+colW(v,l),0)+gap*(head.length-1);while(hs>40&&tw()>RW){hs-=4;if(gap>30)gap-=4}
@@ -1585,18 +1738,91 @@ async function drawCard(id,player){
   // last 20
   const recent=[...list].sort((p,q)=>p.at-q.at).slice(-20);
   x.fillStyle=MUTE;x.font=`500 16px ${B}`;x.fillText(`Last ${recent.length} · yellow = champion`,RX,592+SH/2);
-  recent.forEach((m,i)=>{rr(x,RX+i*26,606+SH/2,20,20,5);x.fillStyle=m.win?ACC:'#3a4258';x.fill()});
+  recent.forEach((m,i)=>{rr(x,RX+i*26,606+SH/2,20,20,5);x.fillStyle=m.noResult?'#252b38':m.win?ACC:'#3a4258';x.fill()});
+  return cv;
+}
+function seasonMatches(s){
+  const p=periodOf(s.id);
+  return S.matches.filter(m=>(!ui.uploadOnly||live.uploaded.has(m.id))&&(ui.filter==='All'||(m.mode||'Unranked')===ui.filter)&&m.at>=p.from&&m.at<p.to);
+}
+async function drawSeasonCard(s,player){
+  await Promise.all(['400 80px "Lilita One"','400 80px Bangers','700 20px Barlow','600 20px Barlow','500 20px Barlow'].map(f=>document.fonts.load(f))).catch(()=>{});
+  const list=seasonMatches(s),a=agg(list),W=1200,H=675,cv=document.createElement('canvas');cv.width=W*2;cv.height=H*2;
+  const by=new Map();for(const m of list)by.set(m.char,[...(by.get(m.char)||[]),m]);
+  const top=[...by].map(([id,l])=>({c:byId(id),a:agg(l)})).filter(t=>t.c).sort((p,q)=>q.a.n-p.a.n||q.a.secs-p.a.secs);
+  const x=cv.getContext('2d');x.scale(2,2);
+  const DW=document.fonts.check('400 20px "Lilita One"')?400:800,D='"Lilita One", "Arial Black", Impact, sans-serif',B='Barlow, system-ui, sans-serif',INK='#eef1f7',MUTE='#a7afc0',ACC='#ffcf2e';
+  const text=(t,X,Y,font,color)=>{x.font=font;x.fillStyle=color;x.fillText(t,X,Y)};
+  const fit=(t,max,w,size,min,fam)=>{const r=fitText(x,t,max,w,size,min,fam);return typeof r==='number'?t:r+'…'};
+  const color=c=>ROLES[c.role]?getComputedStyle(document.documentElement).getPropertyValue({A:'--as',S:'--st',R:'--ra',T:'--te',P:'--su'}[c.role]).trim():MUTE;
+  const portrait=async(c,X,Y,P,line)=>{
+    const rc=color(c),inf=ptInfo(c),R=P*.22;
+    rr(x,X,Y,P,P,R);x.save();x.clip();x.fillStyle='#1f2433';x.fillRect(X,Y,P,P);
+    let ok=false;if(inf)try{x.drawImage(await imgFrom(inf.src),X,Y,P,P);ok=true}catch(e){}
+    if(!ok){x.textAlign='center';x.textBaseline='middle';text(initials(c),X+P/2,Y+P/2,`${DW} ${P*.42}px ${D}`,rc);x.textAlign='left';x.textBaseline='alphabetic'}
+    x.restore();rr(x,X+line/2,Y+line/2,P-line,P-line,R-line/2);x.lineWidth=line;x.strokeStyle=rc;x.stroke();
+  };
+  const main=top[0],rc=main?color(main.c):ACC;
+  x.fillStyle='#0f121a';x.fillRect(0,0,W,H);x.globalAlpha=.13;x.fillStyle=rc;x.fillRect(0,0,400,H);x.globalAlpha=1;x.fillStyle=rc;x.fillRect(400,0,4,H);
+  if(main){
+    await portrait(main.c,60,60,280,12);
+    text('Most played',60,384,`600 18px ${B}`,MUTE);
+    let t=fit(main.c.name,300,DW,38,22,D);text(t,60,424,x.font,INK);
+    t=fit((main.c.alt?main.c.alt+' · ':'')+main.a.n+(main.a.n===1?' match':' matches'),300,500,18,14,B);text(t,60,452,x.font,MUTE);
+  }
+  if(player){text('Played by',60,506,`500 18px ${B}`,MUTE);const t=fit(player,300,DW,36,22,D);text(t,60,544,x.font,INK)}
+  text('My Hero Ultra Rumble Tracker',60,610,`${DW} 19px ${D}`,INK);
+  text('Unofficial fan tool · '+new Date().toLocaleDateString([],{month:'long',day:'numeric',year:'numeric'}),60,634,`500 15px ${B}`,MUTE);
+  // title, like the character card
+  const RX=448,RW=692,BG=document.fonts.check('400 20px Bangers'),NF=BG?'Bangers, Impact, sans-serif':D,NW=BG?400:DW,nm=s.name.toUpperCase();
+  try{x.letterSpacing='2px'}catch(e){}
+  let ns=74;x.font=`${NW} ${ns}px ${NF}`;while(ns>38&&x.measureText(nm).width>RW-14){ns-=2;x.font=`${NW} ${ns}px ${NF}`}
+  x.fillStyle='#000';x.fillText(nm,RX+9,121);x.fillStyle=ACC;x.fillText(nm,RX+7,119);
+  x.lineJoin='round';x.lineWidth=6;x.strokeStyle='#000';x.strokeText(nm,RX,112);x.fillStyle='#fff';x.fillText(nm,RX,112);
+  try{x.letterSpacing='0px'}catch(e){}
+  const p=periodOf(s.id),short=t=>new Date(t).toLocaleDateString([],{month:'short',day:'numeric'});
+  text('Season report · '+short(p.from)+' to '+(p.to<Date.now()?short(p.to):'now')+' · '+(ui.filter==='All'?'All modes':ui.filter)+(ui.uploadOnly?' · Community uploads':''),RX,148,`600 20px ${B}`,MUTE);
+  const head=[[nI(a.n),a.n===1?'Match':'Matches',ACC],[pct(a.wins,a.known),'Win rate',INK],[nI(a.wins),a.wins===1?'Champion win':'Champion wins',INK],[fmtDur(a.secs),'Time played',INK]];
+  let hs=64;const wide=()=>head.reduce((t,[v,l])=>{x.font=`${DW} ${hs}px ${D}`;const w=x.measureText(v).width;x.font=`500 18px ${B}`;return t+Math.max(w,x.measureText(l).width,90)+44},-44);
+  while(hs>36&&wide()>RW)hs-=2;
+  let hx=RX;for(const [v,l,c] of head){text(v,hx,226,`${DW} ${hs}px ${D}`,c);const w=x.measureText(v).width;text(l,hx,254,`500 18px ${B}`,MUTE);hx+=Math.max(w,x.measureText(l).width,90)+44}
+  rr(x,RX-20,276,RW+52,190,18);x.fillStyle='#171b26';x.fill();
+  [[n1(avg(a.kos)),'KOs per match'],[nI(a.bestK),'Best KOs'],[nI(avg(a.dmg)),'Damage per match'],[nI(a.bestD),'Best damage'],
+   [nI(a.kos[1]?a.kos[0]:null),'Total KOs'],[avg(a.surv)!=null?fmtClock(avg(a.surv)):'–','Survived per match'],[nI(a.dmg[1]?a.dmg[0]:null),'Total damage'],[nI(a.rec[1]?a.rec[0]:null),'Recovery points']].forEach(([v,l],i)=>{
+    const X=RX+(i%4)*177,Y=i<4?326:416,t=fit(v,164,DW,38,22,D);text(t,X,Y,x.font,INK);text(l,X,Y+24,`500 15px ${B}`,MUTE)});
+  // most played characters
+  text('Top characters',RX,502,`600 16px ${B}`,MUTE);
+  for(const [i,t] of top.slice(0,5).entries()){
+    const X=RX+i*146;await portrait(t.c,X,516,58,4);
+    const count=fit(t.a.n+(t.a.n===1?' match':' matches'),74,700,15,11,B);text(count,X+66,540,x.font,INK);
+    text(pct(t.a.wins,t.a.known)+' won',X+66,560,`500 14px ${B}`,MUTE);
+    const n=fit(t.c.alt||t.c.name,132,600,15,12,B);text(n,X,596,x.font,INK);
+  }
+  const best=[...list].filter(m=>m.dmg!=null&&m.kos!=null).sort((p,q)=>q.kos-p.kos||q.dmg-p.dmg)[0];
+  if(best){const t=fit(`Best match: ${label(byId(best.char))} · ${best.kos} KOs · ${best.dmg.toLocaleString()} damage${best.win&&!best.noResult?' · Champion':''}`,RW,600,18,13,B);text(t,RX,634,x.font,ACC)}
   return cv;
 }
 async function redrawShare(){
-  const gen=++shareGen,cv=await drawCard(heroId,$('#shName').value.trim());
+  const gen=++shareGen,name=$('#shName').value.trim(),cv=shareSeason?await drawSeasonCard(shareSeason,name):await drawCard(heroId,name);
   cv.toBlob(b=>{if(gen!==shareGen||!b)return;shareBlob=b;const img=$('#shImg');if(img.src.startsWith('blob:'))URL.revokeObjectURL(img.src);img.src=URL.createObjectURL(b)},'image/png');
+}
+// The season picked in the Season menu, or the current one.
+function openSeasonCard(){
+  const s=SEASONS.find(x=>x.id===ui.period.split('/')[0])||currentSeason();if(!s)return;
+  if(!seasonMatches(s).length)return toast('No matches in '+s.name+' yet.');
+  shareSeason=s;
+  $('#shareH').textContent='Season report';
+  try{$('#shName').value=localStorage.getItem(NAMEK)||''}catch(e){}
+  $('#shNote').textContent=`Shows ${s.name}, ${ui.uploadOnly?'community uploads, ':''}${ui.filter==='All'?'all modes':ui.filter+' matches only'}. Pick another season or mode first to make a different one.`;
+  shareBlob=null;$('#shImg').removeAttribute('src');
+  open('shareOv');redrawShare();
 }
 function openShare(){
   const c=byId(heroId);if(!c)return;
+  shareSeason=null;$('#shareH').textContent='Share stats card';
   try{$('#shName').value=localStorage.getItem(NAMEK)||''}catch(e){}
   const bf=bOn()&&ui.bf.char===c.id?ui.bf.v:'all',bt=bf==='all'?'':bf==='none'?', matches without a build only':', '+bLabel(buildOf(bf))+' only';
-  $('#shNote').textContent=`Shows ${ui.uploadOnly?'community uploads · ':''}${ui.filter==='All'?'all modes':ui.filter+' matches only'}${bt}. Switch the mode${bOn()?' or build':''} on ${c.name}'s page to make a different card.`;
+  $('#shNote').textContent=`Shows ${periodText()?periodText()+' · ':''}${ui.uploadOnly?'community uploads · ':''}${ui.filter==='All'?'all modes':ui.filter+' matches only'}${bt}. Switch the mode${bOn()?' or build':''} on ${c.name}'s page to make a different card.`;
   shareBlob=null;$('#shImg').removeAttribute('src');
   open('shareOv');redrawShare();
 }
@@ -1610,7 +1836,7 @@ $('#shCopy').onclick=async()=>{
 $('#shSave').onclick=async()=>{
   if(!shareBlob)return;const c=byId(heroId);
   try{
-    const f=await API.saveFile({name:label(c).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')+'-stats.png',data:await blobBytes(shareBlob),filters:[{name:'PNG image',extensions:['png']}]});
+    const f=await API.saveFile({name:(shareSeason?shareSeason.name+' report':label(c)).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')+(shareSeason?'':'-stats')+'.png',data:await blobBytes(shareBlob),filters:[{name:'PNG image',extensions:['png']}]});
     if(f)toast('Card saved.',{label:'Show in folder',fn:()=>API.showFile(f)});
   }catch(e){toast("Couldn't save the card ("+(e?.message||'error')+').')}
 };
@@ -1638,7 +1864,7 @@ document.addEventListener('click',e=>{
   if(d.edit){const m=S.matches.find(x=>x.id===d.edit);if(m)openLog({...m,shotsN:m.shots||0});return}
   if(d.del)return delMatch(d.del);
   if((d.win||d.fmode)&&!validEdit())return;
-  if(d.win){D.win=d.win==='1';delete D.filled.win;syncForm();return fillForm()}
+  if(d.win){D.win=d.win==='na'?null:d.win==='1';delete D.filled.win;syncForm();return fillForm()}
   if(d.fmode){D.mode=d.fmode;syncForm();return fillForm()}
   if(d.rmshot!=null){readCtl?.abort();D.shots.splice(+d.rmshot,1);return renderShots()}
   // builds
@@ -1679,13 +1905,19 @@ $('#tGo').onclick=tagGo;
 function act(a){
   if(/^upd/.test(a))return updAct(a);
   if(a==='manual')openLog();
+  else if(/^tour/.test(a))tourAct(a);
+  else if(a==='seasonCard')openSeasonCard();
   else if(a==='addshot')$('#file').click();
   else if(a==='reread')readShots();
   else if(a==='stopread')readCtl?.abort();
   else if(/^(autoOn|autoOff|autoDir|autoSteam|autoWin|autoPick)$/.test(a))autoAct(a);
   else if(/^det/.test(a))detAct(a);
   else if(a.startsWith('qOpen:'))openQueued(a.slice(6));
-  else if(a.startsWith('qDrop:')){if(ratingRetry?.q.id===a.slice(6)){dropRatingRetry();live.result=''}S.queue=S.queue.filter(q=>q.id!==a.slice(6));saveState();renderQueue();toast('Removed that match.')}
+  else if(/^q(Win|Loss):/.test(a)){
+    const q=S.queue?.find(x=>x.id===a.slice(a.indexOf(':')+1));
+    if(q){q.win=a.startsWith('qWin');saveFromTimeline(q)}
+  }
+  else if(a.startsWith('qDrop:')){if(ratingRetry?.q.id===a.slice(6)){dropRatingRetry(true);live.result=''}S.queue=S.queue.filter(q=>q.id!==a.slice(6));saveState();renderQueue();toast('Removed that match.')}
   else if(a==='clearGo')clearAll();
   else if(a==='clearCsv')$('#bakBtn').click();
   else if(a==='crop')openCrop(heroId);
@@ -1781,7 +2013,7 @@ const stamp=t=>{const d=new Date(t);return `${d.getFullYear()}-${pad2(d.getMonth
 const today=()=>stamp(Date.now()).slice(0,10);
 const CSVH=['date','character','battle_style','role','mode','champion','kos','damage','teammates_recovered','seconds','time_estimated','build','costume','ko_assists'];
 function csvText(){
-  const rows=[...S.matches].sort((a,b)=>a.at-b.at).map(m=>{const c=byId(m.char)||{},b=buildOf(m.build);return [stamp(m.at),c.name||m.char,c.alt||'',ROLES[c.role]?.[0]||'',m.mode||'Unranked',m.win?'yes':'no',m.kos??'',m.dmg??'',m.rec??'',m.secs,m.est?'yes':'no',b?bLabel(b):'',b?.costume||'',m.koAssists??'']});
+  const rows=[...S.matches].sort((a,b)=>a.at-b.at).map(m=>{const c=byId(m.char)||{},b=buildOf(m.build);return [stamp(m.at),c.name||m.char,c.alt||'',ROLES[c.role]?.[0]||'',m.mode||'Unranked',m.noResult?'n/a':m.win?'yes':'no',m.kos??'',m.dmg??'',m.rec??'',m.secs,m.est?'yes':'no',b?bLabel(b):'',b?.costume||'',m.koAssists??'']});
   return [CSVH,...rows].map(r=>r.map(v=>{v=String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(',')).join('\r\n');
 }
 $('#csvBtn').onclick=async()=>{
@@ -1834,6 +2066,7 @@ function importCsv(text){
     if(!g('character').trim()){skipped++;continue}
     const secs=intOrNull(g('seconds'));
     const m={id:newId()+(i++).toString(36),char:charFor(g('character'),g('battle_style'),g('role'),added),mode:modeName(g('mode')),win:yes(g('champion')),kos:intOrNull(g('kos')),dmg:intOrNull(g('damage')),rec:intOrNull(g('teammates_recovered')),secs:secs||600,est:secs?yes(g('time_estimated')):true,at:whenOf(g('date'))||Date.now(),shots:0};
+    if(/^n\/?a$/i.test(g('champion').trim()))m.noResult=true;
     if(/^\d{1,2}$/.test(g('ko_assists')))m.koAssists=Number(g('ko_assists'));
     const bn=g('build').trim();if(bn)builds.push([m,bn,g('costume').trim()]);
     if(dupe(m,S.matches)||dupe(m,ms)){skipped++;continue}
@@ -1854,7 +2087,7 @@ function importBackup(o){
   if(!o||o.app!=='mhur-tracker'||!Array.isArray(o.matches))throw new Error("That file isn't a tracker backup.");
   const added=(o.state?.custom||[]).filter(c=>c&&c.id&&c.name&&!byId(c.id)).map(c=>({id:String(c.id),name:String(c.name).slice(0,60),alt:String(c.alt||'').slice(0,60),role:ROLES[c.role]?c.role:'A',side:'',soon:'',custom:true}));
   const ms=[];let skipped=0;
-  for(const m of o.matches.filter(valid).map(norm)){if(dupe(m,S.matches)||dupe(m,ms)){skipped++;continue}ms.push({id:String(m.id||newId()),char:m.char,mode:modeName(m.mode),win:m.win,kos:intOrNull(m.kos),dmg:intOrNull(m.dmg),rec:intOrNull(m.rec),secs:intOrNull(m.secs)||600,est:!!m.est,at:Number(m.at)||Date.now(),shots:Number(m.shots)||0,build:typeof m.build==='string'&&m.build.startsWith(m.char+'|')?m.build:null})}
+  for(const m of o.matches.filter(valid).map(norm)){if(dupe(m,S.matches)||dupe(m,ms)){skipped++;continue}ms.push({id:String(m.id||newId()),char:m.char,mode:modeName(m.mode),win:m.win,kos:intOrNull(m.kos),dmg:intOrNull(m.dmg),rec:intOrNull(m.rec),secs:intOrNull(m.secs)||600,est:!!m.est,at:Number(m.at)||Date.now(),shots:Number(m.shots)||0,...(m.noResult===true?{noResult:true}:{}),...(m.timeline===true?{timeline:true}:{}),build:typeof m.build==='string'&&m.build.startsWith(m.char+'|')?m.build:null})}
   const portraits={};for(const [k,v] of Object.entries(o.portraits||{}))if(okImg(v)&&!S.portraits[k])portraits[k]=v;
   const builds=o.builds&&typeof o.builds==='object'?{builds:Array.isArray(o.builds.builds)?o.builds.builds:[],spCustom:Array.isArray(o.builds.spCustom)?o.builds.spCustom:[],cur:o.state?.cur&&typeof o.state.cur==='object'?o.state.cur:{}}:null;
   return {ms,added,portraits,skipped,builds};
@@ -1896,7 +2129,7 @@ $('#updBtn').onclick=async()=>{
     else if(s.status==='error')toast("Couldn't check for updates: "+s.error);
   }finally{b.disabled=false;b.textContent='Check for updates'}
 };
-document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;for(const id of ['clearOv','shareOv','cropOv','buildOv','tagOv','bpickOv','pickOv','logOv'])if(!$('#'+id).hidden){close(id);break}});
+document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;for(const id of ['tourOv','clearOv','shareOv','cropOv','buildOv','tagOv','bpickOv','pickOv','logOv'])if(!$('#'+id).hidden){close(id);break}});
 const cropping=()=>!$('#cropOv').hidden;
 const building=()=>!$('#buildOv').hidden;
 document.addEventListener('paste',e=>{const fs=[...(e.clipboardData?.files||[])].filter(f=>/^image\//.test(f.type));if(!fs.length)return;e.preventDefault();if(cropping())loadCrop(fs[0]);else if(building())buildPic(fs[0]);else if(!$('#tagOv').hidden||!$('#bpickOv').hidden)return;else addShots(fs)});
@@ -2009,6 +2242,7 @@ function detLine(){
 }
 function detStopStream(){
   dropRatingRetry();
+  flushMissed();
   noteContext(auto.detect?'lost':'stopped');det.busy=false;clearContext();live.rating=null;resetHud();labReset();if(pk.ses)pk.ses.open=false;live.frame=0;live.scene="";live.seen=0;live.result="";live.game=false;eq.gen++;
   clearTimeout(det.timer);det.timer=null;det.loop++;det.pickFast=false;fastOff();
   try{det.stream?.getTracks().forEach(t=>t.stop())}catch(e){}
@@ -2065,17 +2299,168 @@ function detLoop(){
   };
   det.timer=setTimeout(run,1000);
 }
-async function grab(){
-  if(det.cap){try{return await det.cap.grabFrame()}catch(e){}}
-  const v=det.video;if(v&&v.videoWidth)try{return await createImageBitmap(v)}catch(e){}
+// A capture can stop sending pictures for many seconds without failing. Don't wait on it.
+async function frameOr(cap,ms){
+  const p=cap.grabFrame();
+  try{return await Promise.race([p,sleep(ms).then(()=>{throw new Error('slow')})])}
+  catch(e){p.then(b=>b.close?.(),()=>{});det.slow=e.message==='slow';throw e}
+}
+// fresh: only a new picture will do, never the last one again.
+async function grab(fresh){
+  det.slow=false;
+  if(det.cap){try{return await trimFrame(await frameOr(det.cap,1500))}catch(e){if(fresh&&det.slow)return null}}
+  const v=det.video;if(v&&v.videoWidth)try{return await trimFrame(await createImageBitmap(v))}catch(e){}
   return null;
+}
+/* ---------- windows, borders and odd monitors ----------
+   Everything is measured on a 16:9 picture. A game in a window also has a title bar, and
+   16:10 or ultrawide monitors can have black bars. Find those edges, and cut them off once
+   three looks in a row agree. A plain 16:9 picture is never touched. */
+const trim={size:'',key:'',n:0,box:null};
+let trimCanvas=null;
+function frameEdges(b){
+  const w=b.width,h=b.height,r=w/h;
+  if(Math.abs(r-16/9)<=.009||w<800||h<450)return null;
+  trimCanvas??=document.createElement('canvas');
+  const c=trimCanvas,g=c.getContext('2d',{willReadFrequently:true});
+  const strip=(x,y,sw,sh,tw,th)=>{
+    c.width=tw;c.height=th;g.drawImage(b,x,y,sw,sh,0,0,tw,th);
+    return g.getImageData(0,0,tw,th).data;
+  };
+  const black=d=>{for(let i=0;i<d.length;i+=4)if(Math.max(d[i],d[i+1],d[i+2])>14)return false;return true};
+  if(r<16/9){
+    // black bars above and below
+    const bar=(h-w*9/16)/2;
+    if(bar>=6&&black(strip(0,2,w,bar-4,64,8))&&black(strip(0,h-bar+2,w,bar-4,64,8))&&
+       !black(strip(0,bar+2,w,h-2*bar-4,64,36)))return [0,Math.round(bar),w,Math.round(w*9/16)];
+  }else{
+    const bar=(w-h*16/9)/2;
+    if(bar>=6&&black(strip(2,0,bar-4,h,8,64))&&black(strip(w-bar+2,0,bar-4,h,8,64))&&
+       !black(strip(bar+2,0,w-2*bar-4,h,64,36)))return [Math.round(bar),0,Math.round(h*16/9),h];
+  }
+  // A title bar is one flat colour across the middle, with the game right under it.
+  const rows=96,d=strip(w*.3,0,w*.4,rows,48,rows);
+  const at=(x,y)=>(y*48+x)*4,base=at(24,3);
+  let end=2;
+  for(;end<rows;end++){
+    let flat=true;
+    for(let x=0;x<48&&flat;x++)for(let k=0;k<3;k++)if(Math.abs(d[at(x,end)+k]-d[base+k])>3){flat=false;break}
+    if(!flat)break;
+  }
+  if(end<20||end>80)return null;
+  const left=h-end,edge=Math.round((w-left*16/9)/2);
+  if(w/left<1.76||w/left>2.5)return null;
+  // The one pixel window border at the sides goes too.
+  return edge>0&&edge<=10?[edge,end,w-2*edge,left]:[0,end,w,left];
+}
+async function trimFrame(b){
+  if(!b)return b;
+  const size=b.width+'x'+b.height,box=frameEdges(b),key=box?box.join():'';
+  if(trim.size!==size)Object.assign(trim,{size,key,n:0,box:null});
+  if(trim.key!==key){trim.key=key;trim.n=0}
+  // A loading screen can hide an edge for a moment, so it takes a few looks to let go of one as well.
+  if(++trim.n>=(box?3:12))trim.box=box;
+  if(!trim.box)return b;
+  const cut=await createImageBitmap(b,...trim.box);
+  b.close?.();
+  return cut;
+}
+
+/* ---------- brightness in menus and matches ----------
+   The game's brightness setting is a curve. Reading works on a copy with that curve undone;
+   uploads keep the game's own pixels. The results screen measures it exactly. Before the
+   first one, a few likely curves are tried whenever a menu or a match can't be recognised. */
+const TONEK='mhur-tone',PLAIN={g:1,s:[1,1,1],o:[0,0,0]};
+const CURVES=[1,.72,.55,.42,.32,1.3,1.6,2,2.5].map(g=>({...PLAIN,g})).concat([1.4,2,2.8].map(s=>({...PLAIN,s:[s,s,s]})));
+const lift=t=>t.s[0]*Math.pow(.5,t.g);   // how bright a mid grey ends up, to sort them by
+const tone={now:PLAIN,misses:0,next:0,good:0,blind:0,view:null,test:null};
+const plainTone=t=>[0,64,128,192,255].every(v=>[0,1,2].every(c=>Math.abs(255*t.s[c]*Math.pow(v/255,t.g)+t.o[c]-v)<=14));
+const okTone=t=>t&&t.g>=.25&&t.g<=4&&[t.s,t.o].every(a=>Array.isArray(a)&&a.length===3&&a.every(Number.isFinite));
+try{const t=JSON.parse(localStorage.getItem(TONEK));if(okTone(t))tone.now=t}catch(e){}
+function setTone(t,keep){
+  if(plainTone(t))t=PLAIN;
+  tone.now=t;tone.misses=0;tone.next=0;
+  if(keep)try{t===PLAIN?localStorage.removeItem(TONEK):localStorage.setItem(TONEK,JSON.stringify(t))}catch(e){}
+}
+function toned(b,t,slot){
+  if(t===PLAIN)return b;
+  const f=$('#toneFix');
+  [...f.children].forEach((el,i)=>{
+    el.setAttribute('amplitude',t.s[i]);el.setAttribute('exponent',t.g);el.setAttribute('offset',t.o[i]/255);
+  });
+  const c=tone[slot]??=document.createElement('canvas');
+  c.width=b.width;c.height=b.height;
+  const g=c.getContext('2d',{willReadFrequently:true});
+  g.filter='url(#tone)';g.drawImage(b,0,0);g.filter='none';
+  c.game=b;
+  return c;
+}
+// Menus read fine on the game's own colours at most settings, and the fix may be left over from
+// before the brightness was changed. If the menu is readable without it, look again next match.
+function menuView(b){
+  if(tone.now===PLAIN||!MHURReader.charScreen(b)?.role)return null;
+  tone.good=0;tone.next=0;
+  return b;
+}
+// The "Equipped" label is see-through, so a bright setting washes it out.
+function equippedView(b){
+  const game=b.game||b;
+  if(MHURReader.equipped(b))return b;
+  if(game!==b&&MHURReader.equipped(game))return game;
+  for(const g of [tone.now.g,1.3,1.6,2,2.5,.72,.55,.42]){
+    if(g===1)continue;
+    const v=toned(game,{...PLAIN,g},'test');
+    if(MHURReader.equipped(v))return v;
+  }
+  return null;
+}
+// How well a picture reads as a menu or as your own in-match HUD (lower is better), or null.
+function toneScore(view){
+  const sc=MHURReader.charScreen(view);
+  if(sc?.role)return 60;
+  if(!hud.refs)return null;
+  const ring=hudRing(view);if(!ring)return null;
+  const f=hudFace(view,ring);
+  return !f.partial&&f.id&&f.err<47&&f.gap>(f.err<38?5:9)?f.err:null;
+}
+// Your portrait can still match on a screen too dark or bright for the counters above it. They
+// read on a curve or they don't, so they show which one is right.
+function counterTone(b){
+  const fits=CURVES.map(c=>({c,v:LiveCounters.read(toned(b,c,'test'))})).filter(x=>x.v&&x.v[0]!==null&&x.v[1]!==null);
+  if(!fits.length)return null;
+  const same=v=>fits.filter(x=>x.v.join()===v.join());
+  const best=fits.map(x=>same(x.v)).sort((x,y)=>y.length-x.length)[0].sort((x,y)=>lift(x.c)-lift(y.c));
+  setTone(best[best.length>>1].c);
+  tone.blind=0;
+  return best[0].v;
+}
+// Called when a look found nothing. Tries one other curve per look, so it stays cheap.
+function searchTone(b){
+  if(!live.game||++tone.misses<(tone.good?60:4))return;
+  if(!hud.refs)void hudLoad();
+  if(MHURReader.charScreen(b)?.role){setTone(PLAIN);return}
+  const t=CURVES[tone.next++%CURVES.length];
+  if(JSON.stringify(t)===JSON.stringify(tone.now)||toneScore(toned(b,t,'test'))===null)return;
+  // Something matched. The neighbours usually do too, so take the middle or the clearest.
+  const fits=CURVES.map(c=>({c,n:toneScore(toned(b,c,'test'))})).filter(x=>x.n!==null).sort((x,y)=>lift(x.c)-lift(y.c));
+  if(!fits.length)return;
+  const best=Math.min(...fits.map(x=>x.n)),close=fits.filter(x=>x.n<=best+1);
+  setTone(close[close.length>>1].c);
+  tone.good=0;
 }
 async function detTick(){
   if(det.busy||!det.stream)return;const gen=det.loop;det.busy=true;
   try{
     const b=det.pickFast?await grabLook():await grab();if(!b)return;if(gen!==det.loop){b.close?.();return}
     const r=MHURReader.isResults(b);labFrame(r);
-    if(!r.hit&&(auto.pickChar!==false||(bOn()&&auto.pickBuild!==false)))await pickTick(b).catch(e=>console.warn('[pick]',e));
+    if(r.hit&&r.full)setTone(MHURReader.screenTone(b),true);
+    if(!r.hit&&(auto.pickChar!==false||(bOn()&&auto.pickBuild!==false))){
+      const seen=live.seen,hudAt=hud.seen;
+      await pickTick(menuView(b)||toned(b,tone.now,'view')).catch(e=>console.warn('[pick]',e));
+      if(gen!==det.loop){b.close?.();return}
+      if(live.seen!==seen||hud.seen!==hudAt&&hud.faceCount){tone.misses=0;tone.good++}
+      else if(!r.blank&&det.phase==='watching')searchTone(b);
+    }
     if(gen!==det.loop){b.close?.();return}
     const first=det.phase==='watching'&&auto.results!==false&&r.hit&&r.full?b:null;
     if(!first)b.close?.();
@@ -2105,7 +2490,8 @@ const pickRoster=()=>[...ROSTER,...(S.custom||[])];
 async function pickTick(b){
   const sc=MHURReader.charScreen(b),now=Date.now();if(!sc)context.menu=0;
   if(!sc&&det.phase==='watching'){if(pk.ses?.open&&now-pk.seen>20000)pk.ses.open=false;await hudTick(b);return}
-  if(sc&&det.phase==='watching'&&hud.seen&&inMatchOverlay(b)){
+  // Character select with its "Equipped" box can't be a match, however bright the room behind it is.
+  if(sc&&det.phase==='watching'&&hud.seen&&!(sc.kind==='select'&&MHURReader.equipped(b))&&inMatchOverlay(b)){
     context.menu=0;await hudTick(b);return;
   }
   if(sc&&!menuBoundary(sc,now))return;
@@ -2213,13 +2599,14 @@ function autoPick(id){
 const eq={sig:null,gen:0,v:[[],[]],looks:0,done:false,busy:false};
 let eqRefs=null,eqRefsP=null;
 function eqLoadRefs(){
-  if(!eqRefsP)eqRefsP=Promise.all(SPX.map(s=>imgFrom(s.icon).then(img=>({id:s.id,vec:MHURReader.iconRef(img)}),()=>null))).then(r=>{eqRefs=r.filter(Boolean)});
+  if(!eqRefsP)eqRefsP=Promise.all(SPX.map(s=>imgFrom(s.icon).then(img=>{MHURReader.addTimer(s.id,img);return {id:s.id,vec:MHURReader.iconRef(img)}},()=>null))).then(r=>{eqRefs=r.filter(Boolean)});
   return eqRefsP;
 }
 async function eqLook(b,sc){
   if(!eqRefs){eqLoadRefs();return}
   if(MHURReader.sigDiff(sc.sig,eq.sig)>=6){eq.sig=sc.sig;eq.gen++;eq.v=[[],[]];eq.looks=0;eq.done=false}
-  if(eq.busy||!MHURReader.equipped(b))return;
+  if(eq.busy)return;
+  b=equippedView(b);if(!b)return;
   if(eq.done||eq.looks>=30){
     if(Date.now()-eq.lastLook<1800)return;
     eq.done=false;eq.v=[[],[]];eq.looks=0;
@@ -2276,7 +2663,7 @@ function supportLayout(frame,battle=false){
   const c=document.createElement('canvas');c.width=272;c.height=288;
   const g=c.getContext('2d',{willReadFrequently:true});
   g.drawImage(frame,ox+(battle?104:758)*s,oy+282*s,544*s,576*s,0,0,c.width,c.height);
-  const px=g.getImageData(0,0,c.width,c.height).data;
+  const px=MHURReader.correct(frame,g.getImageData(0,0,c.width,c.height).data);
   const profile=new Uint16Array(8*8);
   let rows=0;
   for(let i=0;i<8;i++){
@@ -2311,7 +2698,7 @@ function battleQuality(frame){
   const g=c.getContext('2d',{willReadFrequently:true});
   const {s,ox,oy}=MHURReader.ratingArea(frame)||MHURReader.area(frame.width,frame.height);
   g.drawImage(frame,ox+104*s,oy+282*s,512*s,576*s,0,0,256,288);
-  const px=g.getImageData(0,0,256,288).data;
+  const px=MHURReader.correct(frame,g.getImageData(0,0,256,288).data);
   let rows=0;
   for(let i=0;i<8;i++){
     let label=0,points=0,paper=0;
@@ -2339,9 +2726,16 @@ async function ratingTail(first,draft,signal){
   draft.captureDone=false;
   draft.unsettled=false;
   draft.samples=1;
+  let lost=0,restarts=0;   // time spent waiting on a frozen capture doesn't count
   try{
-    for(let i=0;i<24&&current()&&Date.now()-start<2400;i++){
+    for(let i=0;i<24&&current()&&Date.now()-start-lost<2400;i++){
+      const asked=Date.now();
       let frame=await det.nextFrame(LOOK,i<2?700:250);
+      if(!frame&&det.slow&&restarts<3&&current()){
+        // A new capture of the same window sends a picture right away.
+        restarts++;fastOff();await fastOn(12);
+        lost+=Date.now()-asked;continue;
+      }
       if(!frame)break;
       try{
         if(!current())break;
@@ -2444,6 +2838,11 @@ async function readRatingFrame(bmp,variant,ocr){
         r=retry;r.reread=true;
       }
     }
+    if(!['Ranked','Unranked'].includes(r.mode)){
+      const titles=(await ocr(await MHURReader.titleLooks(bmp))).map(t=>t||'');
+      const modes=new Set(titles.map(MHURReader.modeOf).filter(m=>m==='Ranked'||m==='Unranked'));
+      if(modes.size===1)r.mode=[...modes][0];
+    }
     // Confetti can turn one label digit into a plausible but wrong number.
     // Retry the Support strip only; never turn one picture into extra votes.
     const points=r.scores?.recovered;
@@ -2479,14 +2878,13 @@ async function fastOn(rate=4){
 }
 function fastOff(){det.fastToken={};const f=det.fast;det.fast=null;if(f)try{f.stream.getTracks().forEach(t=>t.stop())}catch(e){}}
 // The next picture for reading: from the quick capture while it runs, else the normal one.
-async function grabLook(){
+async function grabLook(fresh){
   const f=det.fast;
   if(f){
-    const p=f.cap.grabFrame();
-    try{return await Promise.race([p,sleep(1500).then(()=>{throw new Error('slow')})])}
-    catch(e){p.then(b=>b.close?.(),()=>{});if(det.fast===f)fastOff()}
+    try{return await trimFrame(await frameOr(f.cap,1500))}
+    catch(e){if(det.fast===f)fastOff();if(fresh&&det.slow)return null}
   }
-  return grab();
+  return grab(fresh);
 }
 // One more picture of the results screen, at least `gap` ms after the last one. Moments when it
 // doesn't look like the results screen (the rank stamp flashing over it, heavy confetti) are
@@ -2502,7 +2900,7 @@ det.nextFrame=async(gap=LOOK,grace=GONE)=>{
       if(wait<=0)break;
       await sleep(det.viaDisplay?wait:Math.min(wait,30));
     }
-    if(gen!==det.loop)return null;const b=await grabLook();if(gen!==det.loop){b?.close?.();return null}det.lookAt=Date.now();if(!b)return null;
+    if(gen!==det.loop)return null;const b=await grabLook(true);if(gen!==det.loop){b?.close?.();return null}det.lookAt=Date.now();if(!b)return null;
     const rating=MHURReader.isResults(b);if(rating.hit&&(rating.full||since&&Date.now()-since>=400))return b;
     b.close?.();gap=LOOK;
     if(!since)since=Date.now();else if(Date.now()-since>=grace)return null;
@@ -2538,6 +2936,7 @@ async function detRead(first){
   if(!b){fastOff();det.phase='watching';det.hits=0;return}
   det.phase='cooldown';det.missAt=0;
   lastDet=Date.now();
+  dropMissed();
   restoreMatch();
   const retry=takeRatingRetry();
   const diag=retry?.diag||context.diag||crypto.randomUUID();
@@ -2573,6 +2972,27 @@ async function detAct(a){
   else if(a.startsWith('detUse:')){const s=det.list?.[+a.slice(7)];det.list=null;if(!s)return renderAuto();auto.detWin=s.name;detStart()}
 }
 
+/* ---------- how to use ---------- */
+const TOURK='mhur-how-to';
+let tourAt=0;
+const tourSeen=()=>{try{localStorage.setItem(TOURK,'1')}catch(e){}};
+function drawTour(){
+  const steps=[...document.querySelectorAll('#tourSteps>section')];
+  steps.forEach((s,i)=>{s.hidden=i!==tourAt});
+  $('#tourH').textContent=steps[tourAt].dataset.title;
+  $('#tourN').textContent=(tourAt+1)+' of '+steps.length;
+  $('#tourBack').hidden=!tourAt;
+  $('#tourNext').textContent=tourAt===steps.length-1?'Done':'Next';
+}
+function openTour(at=0){tourAt=at;drawTour();open('tourOv');$('#tourNext').focus()}
+function tourAct(a){
+  if(a==='tour')return openTour();
+  if(a==='tourBack')tourAt--;
+  else if(tourAt===document.querySelectorAll('#tourSteps>section').length-1)return close('tourOv');
+  else tourAt++;
+  drawTour();
+}
+
 /* ---------- notifications ---------- */
 const notify=body=>{API.notify(String(body).slice(0,300)).catch(()=>{})};
 function keysText(){renderMatch()}
@@ -2582,6 +3002,7 @@ function keysText(){renderMatch()}
 let upd=null,updHide=null;
 function renderUpd(s){
   if(s)upd=s;
+  if(s?.show)updHide=null;
   const el=$('#upd');if(!el)return;
   const v=upd?.version,show=v&&['ready','available','downloading'].includes(upd.status)&&updHide!==v;
   el.hidden=!show;if(!show)return;
@@ -3005,9 +3426,10 @@ function advance(f,v,i,now){
   const dt=Math.min(12,(now-f.last)/1000);
   if(v-f.value>(i?4+dt/15:3000+700*dt)){
     delete f.pending;
+    f.refused=(f.refused||0)+1;
     return;
   }
-  if(v===f.value){delete f.pending;return [v,now]}
+  if(v===f.value){delete f.pending;f.refused=0;return [v,now]}
   const fresh=f.pending!=null&&now-f.since<=5500;
   if(fresh&&now-f.since<300)return;
   const rising=!i&&fresh&&v>f.pending&&v-f.pending<=350+350*(now-f.since)/1000;
@@ -3043,6 +3465,7 @@ function observe(run,values,now){
       if(f.value==null)run.initial.push(row);
       else if(run.changes.length<600)run.changes.push(row);
       f.value=v;
+      f.refused=0;
     }
     f.last=seen;
     // Sample only actual, confirmed reads near the minute boundary.
@@ -3092,11 +3515,15 @@ function updateCounters(frame,read,pick){
     }
     return;
   }
-  if(context.run?.char!==pick.char)context.run=LiveCounters.start(pick.char);
+  if(context.run?.char!==pick.char){flushMissed();context.run=LiveCounters.start(pick.char)}
   LiveCounters.presence(context.run,true,false,now);
   if(context.run.presence.locked)return;
-  const values=LiveCounters.read(frame);
-  LiveCounters.observe(context.run,values,now);
+  let values=LiveCounters.read(frame);
+  if(values)tone.blind=0;
+  else if(++tone.blind%4===3)values=counterTone(frame.game||frame);
+  const run=context.run;
+  run.own=now;run.looks=(run.looks||0)+1;if(values)run.hits=(run.hits||0)+1;
+  LiveCounters.observe(run,values,now);
 }
 function showCounters(){
   const root=$('#liveCounters'),run=context.run;
@@ -3217,6 +3644,7 @@ function pendingMatch(now){
 function restoreMatch(now=Date.now()){
   const previous=pendingMatch(now);
   if(!previous)return;
+  dropMissed();
   context=previous.match;
   context.menu=0;
   labPick=context.pick;
@@ -3240,30 +3668,60 @@ function menuBoundary(sc,now){
     (pick.source==='HUD'&&context.faces>=3||pick.source==='Lobby + HUD')
     ?{at:now,match:{...context,pick:{...pick},busy:false},checks:labChecks}:pendingMatch(now);
   if(!awaiting)noteContext(auto.results===false?'disabled':'menu');
+  if(context.run)holdMissed({...context},now);
   resetHud();labReset();clearContext();
   if(awaiting)context.awaiting=awaiting;
   return true;
 }
+// Fewest letters to change to find `word` somewhere in `text`, and where that spot ends.
+function nearWord(word,text){
+  let row=Array.from({length:word.length+1},(_,i)=>i),best={d:word.length,end:0};
+  for(let j=1;j<=text.length;j++){
+    const next=[0];
+    for(let i=1;i<=word.length;i++)next[i]=Math.min(row[i]+1,next[i-1]+1,row[i-1]+(word[i-1]!==text[j-1]));
+    row=next;
+    if(row[word.length]<best.d)best={d:row[word.length],end:j};
+  }
+  return best;
+}
+// The lobby says "Unranked Match" with "Solo Battle", "2-Player Team Battle" or "3-Player Team
+// Battle". Small text can lose or swap a letter, so one wrong letter in a word is fine.
 function readQueue(text){
   const s=text.toLowerCase().replace(/[^a-z0-9]/g,'');
   if(/cpu|training|practice|custom|event|tutorial|botmatch|private/.test(s))return {mode:'Other'};
-  const mode=s.includes('unranked')?'Unranked':s.includes('ranked')?'Ranked':null;
-  const size=/solo|1player/.test(s)?1:/duo|2player/.test(s)?2:/trio|3player/.test(s)?3:null;
-  return mode?{mode,size}:null;
+  const un=nearWord('unranked',s),ranked=nearWord('ranked',s);
+  let mode=null;
+  if(un.d<=1)mode='Unranked';
+  // "Unranked" with its first letters gone looks just like "Ranked". Don't guess.
+  else if(ranked.d<=1&&!/[un]/.test(s.slice(Math.max(0,ranked.end-8),Math.max(0,ranked.end-6))))mode='Ranked';
+  if(!mode)return null;
+  const player=nearWord('player',s),before=player.d<=1?s.slice(Math.max(0,player.end-8),player.end-4):'';
+  const count=before.match(/([123z])p/)?.[1];
+  const size=/solo|5olo|s0lo|sol0/.test(s)||nearWord('solobattle',s).d<=2||count==='1'?1:
+    /duo/.test(s)||count==='2'||count==='z'?2:/trio/.test(s)||count==='3'?3:null;
+  return {mode,size};
 }
 async function lobbyQueue(b){
   const s=b.height/1080;
   const c=document.createElement('canvas');c.width=1050;c.height=216;
   const g=c.getContext('2d',{willReadFrequently:true});
   g.drawImage(b,38*s,992*s,350*s,72*s,0,0,c.width,c.height);
-  const pixels=g.getImageData(0,0,c.width,c.height),d=pixels.data;
-  for(let i=0;i<d.length;i+=4){
-    const min=Math.min(d[i],d[i+1],d[i+2]);
-    d[i]=d[i+1]=d[i+2]=min>100&&Math.max(d[i],d[i+1],d[i+2])-min<65?0:255;
+  const seen=g.getImageData(0,0,c.width,c.height);
+  // The text sits on the lobby itself. If that's bright, only a higher cutoff separates them.
+  let found=null;
+  for(const cutoff of [100,150,195]){
+    const pixels=new ImageData(new Uint8ClampedArray(seen.data),c.width,c.height),d=pixels.data;
+    for(let i=0;i<d.length;i+=4){
+      const min=Math.min(d[i],d[i+1],d[i+2]);
+      d[i]=d[i+1]=d[i+2]=min>cutoff&&Math.max(d[i],d[i+1],d[i+2])-min<65?0:255;
+    }
+    g.putImageData(pixels,0,0);
+    const blob=await new Promise(resolve=>c.toBlob(resolve));
+    const q=readQueue((await API.ocr([new Uint8Array(await blob.arrayBuffer())]))[0]||'');
+    if(q&&(q.mode!=='Unranked'||q.size))return q;
+    found??=q;
   }
-  g.putImageData(pixels,0,0);
-  const blob=await new Promise(resolve=>c.toBlob(resolve));
-  return readQueue((await API.ocr([new Uint8Array(await blob.arrayBuffer())]))[0]||'');
+  return found;
 }
 function scanQueue(b,now){
   const a=context;
@@ -3272,9 +3730,11 @@ function scanQueue(b,now){
   lobbyQueue(b).then(q=>{
     if(context!==a||a.pick||hud.seen||!q)return;
     const key=JSON.stringify(q);
-    if(a.candidate!==key){a.queue=null;a.candidate=key;a.reads=0}
-    a.at=Date.now();
-    if(++a.reads>=2){a.queue=q;delete a.awaiting}
+    if(a.candidate!==key){a.candidate=key;a.reads=0}
+    // One odd read doesn't undo a confirmed queue, but it isn't used again until that's settled.
+    a.doubt=!!a.queue&&JSON.stringify(a.queue)!==key;
+    if(a.doubt)a.last=0;else a.at=Date.now();
+    if(++a.reads>=2){a.queue=q;a.at=Date.now();a.doubt=false;delete a.awaiting}
     labDraw();
   }).catch(()=>{}).finally(()=>{a.busy=false});
 }
@@ -3336,14 +3796,29 @@ function trackTier(tier){
 function matchEvidence(){
   const p=context.pick||labPick;
   if(!p||Date.now()-p.at>35*60e3||auto.pickChar===false)return null;
-  const queue=context.queue&&Date.now()-context.at<45*60e3?context.queue:null;
-  return {...p,queue,tier:context.tier,frames:context.frames,faces:context.faces};
+  const queue=context.queue&&!context.doubt&&Date.now()-context.at<45*60e3?context.queue:null;
+  // No rank badge in all that time is a sign of its own.
+  const noBadge=context.rankChecks>=20&&context.rankReads*10<=context.rankChecks;
+  return {...p,queue,noBadge,tier:context.tier,frames:context.frames,faces:context.faces};
+}
+// A background mod can hide the title. A Ranked lobby and a steady rank badge during the match
+// already say the same thing twice, so they can stand in for a title nobody could read. The same
+// goes for an Unranked lobby and no badge at all.
+// A title that was read, or one that names another kind of match, always wins.
+function modeFromMatch(r,p){
+  if(r.mode==='Ranked'||r.mode==='Unranked'||r.mode==='Other'&&/event|custom|training|tutorial|private|practice/i.test(r.title||''))return;
+  const q=p?.queue;
+  if(q?.mode==='Ranked'&&p.tier)r.mode='Ranked';
+  else if(q?.mode==='Unranked'&&q.size&&!p.tier&&p.noBadge)r.mode='Unranked';
+  else return;
+  r.modeFrom='match';
 }
 function modeIssue(p,mode,rows){
   if(!['Ranked','Unranked'].includes(mode)||p.queue?.mode==='Other')return 'Local only: unsupported queue.';
   if(p.queue&&p.queue.mode!==mode)return 'Local only: lobby and Rating modes disagree.';
   if(rows.length<2||ratingVote(rows,'mode')!==mode&&rows.some(r=>r.mode!==mode))return 'Local only: Rating title not confirmed.';
-  if(mode==='Unranked'&&(!p.queue||p.tier||!p.queue.size))return 'Local only: unranked player queue not confirmed.';
+  // Unranked has no badge. If the lobby and the title both say Unranked, a "badge" was a misread.
+  if(mode==='Unranked'&&(!p.queue||!p.queue.size))return 'Local only: unranked player queue not confirmed.';
   if(mode==='Ranked'&&!p.queue&&!p.tier)return 'Local only: no ranked lobby or rank badge confirmation.';
   return null;
 }
@@ -3395,6 +3870,7 @@ async function hudLoad(){
   })).then(refs=>{hud.refs=refs});
   hud.specials??=await Promise.all(SPX.map(async s=>{
     const img=await imgFrom(s.icon);
+    MHURReader.addTimer(s.id,img);
     return {name:s.id,v:hudVector(img,img.width*.1,img.height*.1,img.width*.8,false,80)};
   }));
   await hud.loading;
@@ -3406,21 +3882,32 @@ function hudRing(b){
   const offsets=[[50,872],[45,878],[40,885],[55,866],[35,890],[60,860]];
   let best=null;
   for(const [cx,cy] of offsets)for(let x=cx-3;x<=cx+3;x+=3)for(let y=cy-3;y<=cy+3;y+=3){
-    const counts={};
-    for(let i=0;i<32;i++){
-      const rad=i*Math.PI/16,dx=Math.round(x+39*Math.cos(rad)),dy=Math.round(y-800+39*Math.sin(rad));
-      if(dx<0)continue;
-      const at=(dy*140+dx)*4,r=d[at],g=d[at+1],v=d[at+2];
-      if(Math.max(r,g,v)<130||Math.max(r,g,v)-Math.min(r,g,v)<95)continue;
-      const role=MHURReader.roleOf([r,g,v]);
-      if(role)counts[role]=(counts[role]||0)+1;
-    }
-    for(const [role,count] of Object.entries(counts))if(count>=22&&(!best||best.count<count))best={x,y,role,count};
+    const circle=radius=>{
+      const counts={};
+      let all=0;
+      for(let i=0;i<32;i++){
+        const rad=i*Math.PI/16,dx=Math.round(x+radius*Math.cos(rad)),dy=Math.round(y-800+radius*Math.sin(rad));
+        if(dx<0||dy<0||dx>139||dy>139)continue;
+        all++;
+        const at=(dy*140+dx)*4,r=d[at],g=d[at+1],v=d[at+2];
+        if(Math.max(r,g,v)<130||Math.max(r,g,v)-Math.min(r,g,v)<95)continue;
+        const role=MHURReader.roleOf([r,g,v]);
+        if(role)counts[role]=(counts[role]||0)+1;
+      }
+      return {counts,all};
+    };
+    // A yellow menu page is that colour inside and outside the ring too.
+    const flat=role=>{
+      const around=[12,20,28,46].map(circle);
+      return around.reduce((n,c)=>n+(c.counts[role]||0),0)>=.8*around.reduce((n,c)=>n+c.all,0);
+    };
+    for(const [role,count] of Object.entries(circle(39).counts))
+      if(count>=22&&(!best||best.count<count)&&!flat(role))best={x,y,role,count};
   }
   return best;
 }
 function hudMatch(b,x,y,sizes,refs,lower=false){
-  const h=b.height/1000,best=new Map();
+  const h=b.height/1000,best=new Map(),at={};
   for(const size of sizes)for(const dx of [-3,0,3])for(const dy of [-6,-3,0,3,6]){
     const v=hudVector(b,h*(x+dx-size/2),h*(y+dy-size/2),size*h,false,refs===hud.specials?80:48,lower);
     for(const ref of refs){
@@ -3428,10 +3915,17 @@ function hudMatch(b,x,y,sizes,refs,lower=false){
       let total=0;
       for(let i=0;i<v.length;i++)total+=Math.abs(v[i]-vector[i]);
       const err=total/v.length;
-      if(!best.has(ref.name)||err<best.get(ref.name))best.set(ref.name,err);
+      if(!best.has(ref.name)||err<best.get(ref.name)){best.set(ref.name,err);at[ref.name]=[x+dx,y+dy,size]}
     }
   }
-  const [first,second]=[...best].sort((a,b)=>a[1]-b[1]);
+  const ranked=[...best].sort((a,b)=>a[1]-b[1]),[first,second]=ranked;
+  if(refs===hud.specials&&MHURReader.isTimer(first[0])){
+    // Four icons share this drawing. The picture inside decides, and the gap is to the next different icon.
+    const [cx,cy,size]=at[first[0]],side=size/.8*h;
+    const id=MHURReader.whichTimer(b,h*cx-side/2,h*cy-side/2,side);
+    const other=ranked.find(r=>!MHURReader.isTimer(r[0]));
+    return {id:id||first[0],err:first[1],gap:id?other[1]-first[1]:0};
+  }
   return {id:first[0],err:first[1],gap:second[1]-first[1]};
 }
 function hudFace(b,ring){
@@ -3450,7 +3944,11 @@ function hudFace(b,ring){
   return {...best,name:best.id,id:names.length===1?names[0].id:null,conflict:!!(strong&&expected&&byId(best.id)?.name!==expected.name)};
 }
 function hudIcons(b,ring){
-  return [542,635].map(x=>hudMatch(b,x,ring.y+67,[60,64,68,72,76,80],hud.specials));
+  const look=src=>[542,635].map(x=>hudMatch(src,x,ring.y+67,[60,64,68,72,76,80],hud.specials));
+  const icons=look(b);
+  if(!b.game||icons.every(ic=>ic.err<42&&ic.gap>=7))return icons;
+  // The brightness fix can be off for these, so see if the game's own colours are clearer.
+  return look(b.game).map((ic,i)=>ic.err<42&&ic.gap>=7&&ic.gap>icons[i].gap?ic:icons[i]);
 }
 // An unequipped slot is a black X on gray inside a white octagon.
 // Missing, faded or unfamiliar icons are not evidence of an empty build.
@@ -3728,9 +4226,10 @@ function labDraw(){
   const queue=q?.mode==='Unranked'&&q.size?'Unranked '+['','Solo','Duo','Trio'][q.size]:q?.mode;
   labText('captureTitle',title);labText('captureDetail',state==='live'&&active?[queue,tier,detail].filter(Boolean).join(' · '):detail);
   const trayTitle=title+(state==='live'&&character?' · '+character.name:'');
-  if(live.trayTitle!==trayTitle){
-    live.trayTitle=trayTitle;
-    API.desktop?.status({title:trayTitle,tracking:!!auto.detect});
+  const busy=!!det.stream||!!D||[...document.querySelectorAll('.ov:not(#tourOv)')].some(o=>!o.hidden),trayKey=trayTitle+busy;
+  if(live.trayKey!==trayKey){
+    live.trayKey=trayKey;
+    API.desktop?.status({title:trayTitle,tracking:!!auto.detect,busy});
   }
   $('#tempResults').checked=auto.results!==false;
   labText('labSave',auto.autoSave===false?'Auto-save off':'Auto-save on');
@@ -3963,6 +4462,7 @@ function startSeason(){
 }
 
 async function boot(){
+  await loadSeasons();
   if(API.roster)try{await applyRoster(await API.roster(true))}catch{}
   route();
   try{
@@ -3981,7 +4481,10 @@ async function boot(){
   if(auto.on)startWatch();else renderAuto();
   labInit();
   startSeason();
+  loadSeasons(true);setInterval(()=>loadSeasons(true),24*3600e3);
   if(auto.detect)detStart();
+  let seen=true;try{seen=!!localStorage.getItem(TOURK)}catch(e){}
+  if(!seen&&!S.matches.length)openTour();
   if(API.update){API.update.onState(renderUpd);API.update.state().then(renderUpd).catch(()=>{})}
 }
 boot();

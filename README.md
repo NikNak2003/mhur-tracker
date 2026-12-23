@@ -16,8 +16,8 @@ Free · No account · By NiKNaK and LFJ · Unofficial fan tool
 
 ## Contents
 
+- [What's new in 1.7.1](#whats-new-in-171)
 - [What's new in 1.7.0](#whats-new-in-170)
-- [What's new in 1.6.2](#whats-new-in-162)
 - [What it does](#what-it-does)
 - [Download and install](#download-and-install)
 - [Tutorial: your first match](#tutorial-your-first-match)
@@ -33,7 +33,25 @@ Free · No account · By NiKNaK and LFJ · Unofficial fan tool
 - [How it was made](#how-it-was-made)
 - [Building it yourself](#building-it-yourself)
 - [Credits and license](#credits-and-license)
-- [Older versions: what's new](#whats-new-in-161)
+- [Older versions: what's new](#whats-new-in-162)
+
+## What's new in 1.7.1
+
+Made together with LFJ.
+
+- **High-Speed GP Replenishment is read during matches.** Its icon looks almost the same as High-Speed HP Replenishment, Speedy Civilian Rescue and Divine Protection, so the tracker often couldn't confirm it and the match stayed on your PC. It now looks at the small picture inside the icon to tell the four apart.
+- **Works better at any in-game brightness:** the tracker works out your brightness setting and corrects for it in menus and matches too, not just on the results screen.
+- **Unranked fix:** Unranked matches could stay "Local only: unranked player queue not confirmed" even when everything else was right. The lobby is read more reliably now, and a rank badge seen by mistake no longer blocks the match. Thanks to SunnyDust for reporting it!
+- **No more "In match" while you're in the menus:** the game's yellow settings pages and some character select screens could be mistaken for a match.
+- **Skipped the results?** If you leave before the Rating tab, the tracker now saves your damage and K.O.s from the live counters. Champion shows as **N/A** and doesn't count toward your win rate, and the match stays on your PC. Use **Edit** to fill it in. If the numbers look off, it waits in the to-check list instead.
+- **Seasons:** pick a season, or one patch of a season, in the Career section to see only those matches.
+- **Season report:** a picture of your season with your most played character, wins, totals and best match, ready to copy or save.
+- **How to use:** a short 5-step guide inside the app. New players see it the first time they open the tracker, and the button at the top opens it any time.
+- **Windowed and black bars:** the tracker cuts off the window's title bar and any black bars before reading.
+- **Smoother updates:** when the tracker is only sitting in the tray and the game is closed, a finished update installs by itself. If the internet isn't ready yet, it tries again after 10 minutes.
+- **More than one copy on your PC?** The newest one is the one that starts with Windows. If you turned that off in the tracker or in Task Manager, it stays off.
+
+**Updating:** like every update since 1.3.1, it installs by itself. Your stats, builds and portraits are kept.
 
 ## What's new in 1.7.0
 
@@ -50,13 +68,6 @@ Made together with LFJ, with live counter reading adapted from Kruel's live HUD 
 - **More matches can be shared:** the picture of the BATTLE and SUPPORT panels now works when the game picture is slightly smaller than full widescreen (some borderless or windowed setups), and when the tracker has to correct your colors the same way the whole time. Thanks to SunnyDust for testing!
 - **Reading fixes:** confetti is less likely to turn a digit into the wrong number, results it only half caught get another look, and a row it missed is never counted as 0.
 - **Better bug reports:** the local log now notes why a panel picture couldn't be taken, and the size of your game picture.
-
-**Updating:** like every update since 1.3.1, it installs by itself. Your stats, builds and portraits are kept.
-
-## What's new in 1.6.2
-
-- **Check for updates is back:** at the bottom of the Tracker tab, next to the version number (and the version number is back too). It went missing in 1.6.0.
-- **Update options are back in the File menu** (press **Alt** to show the menu bar): **Check for updates**, and **Update automatically** to turn automatic updates on or off.
 
 **Updating:** like every update since 1.3.1, it installs by itself. Your stats, builds and portraits are kept.
 
@@ -87,15 +98,15 @@ You don't have to do anything: pick your character in the game, play, and stay o
 - the game set to **English** (the reader looks for the English words on the screen)
 - the game in **borderless** or **windowed** mode if true full screen shows up blank to the tracker
 
-**Updating:** from 1.3.1 on, the tracker updates itself. Your stats are kept, because they're saved in your AppData folder, not where the app is installed.
+**Updating:** from 1.3.1 on, the tracker updates itself. It installs when you quit, or by itself when it's only sitting in the tray with the game closed (since 1.7.1). Your stats are kept, because they're saved in your AppData folder, not where the app is installed.
 
-**The internet:** your own stats work without it. The tracker goes online to check for updates, to download the character list, and to share your matches to the community website (if sharing is on). The installer is about 150 MB because it includes its own text-reading engine and the browser engine the app runs on.
+**The internet:** your own stats work without it. The tracker goes online to check for updates, to download the character and season lists, and to share your matches to the community website (if sharing is on). The installer is about 150 MB because it includes its own text-reading engine and the browser engine the app runs on.
 
 ## Tutorial: your first match
 
 ### 1. Open the tracker
 
-After installing, the tracker opens by itself whenever you sign in to Windows and sits in the tray (the icons by the clock). Click its icon to open it. Tracking is on from the start: the **Game capture** box at the top of the Tracker tab says what it's doing. If it stays on "Looking for MHUR" while the game is open, open **Tracking settings**, click **Pick the game window** and choose **MHUR**. It remembers your choice.
+After installing, the tracker opens by itself whenever you sign in to Windows and sits in the tray (the icons by the clock). Click its icon to open it. Tracking is on from the start: the **Game capture** box at the top of the Tracker tab says what it's doing. If it stays on "Looking for MHUR" while the game is open, open **Tracking settings**, click **Pick the game window** and choose **MHUR**. It remembers your choice. The **How to use** button at the top opens a short guide.
 
 ### 2. Pick your character in the game
 
@@ -104,6 +115,8 @@ Choose your character and special tunings in the game as usual. The tracker read
 ### 3. Play, then stay on the Rating tab for a few seconds
 
 When the match ends, stay on the **Rating** tab of the results screen (the one with the BATTLE and SUPPORT panels) for a few seconds. The tracker waits for the panels to stop moving, reads your stats and saves the match on its own. With sharing on, a fully confirmed match is also shared to the community website.
+
+If you skip the Rating tab, the tracker saves your damage and K.O.s from the live counters instead (since 1.7.1). Champion shows as N/A and doesn't count toward your win rate, and the match isn't shared. You can fill it in with **Edit**.
 
 ![What the reader looks at on the results screen](docs/what-it-reads.png)
 
@@ -121,7 +134,7 @@ Open **Tracking settings**, then **Import Steam or folder screenshots**, and cli
 
 ### 5. Look at your stats
 
-The **Career** section ranks your characters on a billboard. Use **Rank by** to sort by time played, average time survived, win rate, KOs, damage or Teammates Recovered.
+The **Career** section ranks your characters on a billboard. Use **Rank by** to sort by time played, average time survived, win rate, KOs, damage or Teammates Recovered. Use **Season** to see one season or one patch, and **Season report** to make a picture of it (since 1.7.1).
 
 ![Career billboard and character card](docs/career.png)
 
@@ -169,7 +182,7 @@ Rankings account for how many matches a character has, so two lucky wins can't p
 
 ## The tray and starting with Windows
 
-- **Starts with Windows:** the tracker opens in the tray when you sign in to Windows, so it's always ready before you play. Turn it off with **Start in tray at Windows sign-in** in Tracking settings.
+- **Starts with Windows:** the tracker opens in the tray when you sign in to Windows, so it's always ready before you play. Turn it off with **Start in tray at Windows sign-in** in Tracking settings. If you have more than one copy on your PC, the newest one starts.
 - **Keeps running when you close it:** closing the window hides the tracker to the tray instead of quitting, so it keeps tracking. **Hide to tray** does the same. Turn it off with **Keep running when I close the window**.
 - **The tray icon** shows what the tracker is doing. Right-click it to open the tracker, start or stop tracking, open the stats website or quit.
 
@@ -206,7 +219,7 @@ There's no chatbot involved. The reading all happens on your PC:
 1. **It watches the game window** the same way Discord screen sharing does. It doesn't take screenshots: each picture stays in memory for a moment and is never saved.
 2. **On the character select screen,** it reads the role, battle style and name, and the special tunings in the Equipped box. Back in the lobby, it checks your player card to see whether you actually picked that character.
 3. **During the match,** it checks your portrait and your two special tuning icons in the corner of the screen, and your rank badge. That confirms your character and build even if character select was missed, and it notices when you're spectating. Since 1.7.0 it also reads the damage, K.O. and K.O. assist counters on screen, for the gameplay timeline.
-4. **It spots the results screen** by 8 color spots that only the Rating tab has. If your game's colors are shifted (HDR, brightness, gamma, a color filter or mod), it works out the shift from those spots and undoes it before reading (since 1.5.2).
+4. **It spots the results screen** by 8 color spots that only the Rating tab has. If your game's colors are shifted (HDR, brightness, gamma, a color filter or mod), it works out the shift from those spots and undoes it before reading (since 1.5.2). Since 1.7.1 it corrects for your brightness setting in menus and matches too.
 5. **When it finds the Rating tab,** it watches both panels for about a second and a half (longer if they're still changing) and only reads the pictures from after they've stopped changing. It only saves by itself when its looks agree and every number matches its points. Anything it can't confirm goes to the to-check list instead. Reading the results screen by itself can be switched off with **Auto screenshots (temporary Rating frames)** in Tracking settings; it's on by default.
 6. **It reads each match once.** It doesn't look for new results until the results screen has been gone for a few seconds, and it skips results that match a match you already have.
 
@@ -214,7 +227,7 @@ There's no chatbot involved. The reading all happens on your PC:
 
 | Stat | Where it comes from |
 |---|---|
-| Champion | the "Champion!!!" row |
+| Champion | the "Champion!!!" row, or N/A if you skipped the Rating tab |
 | KOs | "K.O. x11" |
 | Damage dealt | "11,611 Damage" |
 | Teammates Recovered | "Teammates Recovered: 812" (HP you healed for your team) |
@@ -247,7 +260,7 @@ From those, each character gets time played, average time survived, matches, cha
 - The tracker never touches the game: no memory reading, no game files, no game network traffic, no overlay or injection.
 - It only looks at what's already on your screen, and only while it's running: the character select screen, the lobby, the corner of the screen during matches (your portrait, special tunings and rank badge) and the results screen. Those pictures stay in memory for a moment and are never saved.
 - **Community sharing is on by default.** Fully confirmed matches are sent to the community website with a picture of the BATTLE and SUPPORT panels, and moderators also see small crops of your portrait, tunings, levels and rank badge. No name or account is sent. Stop sharing or withdraw everything any time (see [Community stats and sharing](#community-stats-and-sharing)).
-- Besides sharing, it goes online to check GitHub for a new version (a few seconds after it opens, then every 6 hours) and to download the character list. Turn off updates with **File > Update automatically**.
+- Besides sharing, it goes online to check GitHub for a new version (a few seconds after it opens, then every 6 hours) and to download the character list and the season list (once a day, from this repo). Turn off updates with **File > Update automatically**.
 - **Manual imports** (screenshots you paste, drop or choose, and F12) are read on your PC and never uploaded.
 - It doesn't give you any information during a match. It only records what the screen already showed you.
 
@@ -282,6 +295,9 @@ The game is probably in a full screen mode the tracker can't see. Switch it to b
 
 **A match says "Local only: …".**
 The match was saved on your PC but not shared, and the message says why, like a character or special tuning that wasn't confirmed during the match, or numbers its looks didn't agree on. Staying on the Rating tab until the tracker has it helps. If it happens a lot, send us your diagnostics log in the Discord.
+
+**An Unranked match says "unranked player queue not confirmed".**
+The tracker has to see the lobby before the match to know if you're in solo, duo or team. Have it running before you press Battle.
 
 **A match went to the "to check" list.**
 That's normal now and then, usually after a win when confetti hid some numbers. Click **Check**, look over the highlighted numbers and save.
@@ -354,6 +370,11 @@ You only need this if you want to change the code. To just use the app, download
 Found a bug or have an idea? Ask in the [Discord](https://discord.gg/9FhGVJVMa) or [open an issue](../../issues), and attach a screenshot if it's about reading the results screen.
 
 ## Older versions
+
+### What's new in 1.6.2
+
+- **Check for updates is back:** at the bottom of the Tracker tab, next to the version number (and the version number is back too). It went missing in 1.6.0.
+- **Update options are back in the File menu** (press **Alt** to show the menu bar): **Check for updates**, and **Update automatically** to turn automatic updates on or off.
 
 ### What's new in 1.6.1
 

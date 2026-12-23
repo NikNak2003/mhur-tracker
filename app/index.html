@@ -39,6 +39,7 @@ input[type=text],input[type=number],input[type=search],select,textarea{min-heigh
 <link rel="stylesheet" href="live.css"></head>
 <body>
 <div id="upd" class="upd" role="status" hidden></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="tone" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feComponentTransfer id="toneFix"><feFuncR type="gamma"/><feFuncG type="gamma"/><feFuncB type="gamma"/></feComponentTransfer></filter></svg>
 
 <div class="sfx" aria-hidden="true" id="sfx"></div>
 <header class="band top">
@@ -87,7 +88,7 @@ main>.band:last-child{padding-bottom:clamp(28px,4vw,52px)}
     <h1>My Hero Ultra Rumble Tracker</h1>
     <p class="mute">Your per-character stats for My Hero Ultra Rumble. An unofficial fan tool: it only uses what you log or what your own results screen shows.</p>
   </div>
-  <div class="topr"><span id="saveStatus" class="sm mute">Loading your stats…</span><span id="deskBox"></span><a id="communitySite" href="https://mhur-tracker.rumble-stats.workers.dev/" target="_blank" rel="noopener noreferrer">Open stats website &#8599;</a></div>
+  <div class="topr"><span id="saveStatus" class="sm mute">Loading your stats…</span><span id="deskBox"></span><button class="btn" type="button" data-a="tour">How to use</button><a id="communitySite" href="https://mhur-tracker.rumble-stats.workers.dev/" target="_blank" rel="noopener noreferrer">Open stats website &#8599;</a></div>
 </div>
 <div class="wrap"><nav class="tabs" aria-label="Views"><a href="#tracker" data-view="home">Tracker</a><a href="#heroes" data-view="heroes">Characters</a></nav></div>
 
@@ -231,6 +232,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 .form{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
 .form i{width:20px;height:20px;border-radius:5px;background:#3a4258}
 .form i.w{background:var(--acc)}
+.form i.na{background:none;border:1px dashed var(--line)}
 .empty{padding:28px;border:1px dashed var(--line);border-radius:14px;color:var(--mute)}
 @media(max-width:900px){.board{grid-template-columns:minmax(0,1fr)}.det{order:-1}}
 @media(max-width:700px){.tot{grid-template-columns:repeat(3,minmax(0,1fr))}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -404,6 +406,7 @@ details.add summary{cursor:pointer;color:var(--acc);font-weight:600;min-height:3
 <style>
 .lf{display:grid;gap:18px}
 .fl{font-size:13px;color:var(--mute);font-weight:600;margin-bottom:6px;display:block}
+.res:has([data-win=na]){grid-template-columns:repeat(3,minmax(0,1fr))!important}
 .res{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-width:520px}
 .res button{min-height:56px;border-radius:12px;border:1px solid var(--line);background:var(--panel2);cursor:pointer;font-family:var(--d);font-size:24px;font-weight:700}
 .res button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
@@ -548,6 +551,46 @@ details.add summary{cursor:pointer;color:var(--acc);font-weight:600;min-height:3
     <p id="bErr" class="err" role="alert"></p>
     <div class="fa"><div><button class="btn pri big" type="button" id="bSave">Save build</button><button class="btn" type="button" data-close="buildOv">Cancel</button></div><div><button class="link" type="button" id="bDel">Delete build</button></div></div>
   </div>
+</div>
+</div>
+
+<div class="ov" id="tourOv" hidden>
+<style>
+#tourOv{z-index:70}#tourOv .dlg{width:min(600px,100%)}
+#tourSteps section{min-height:190px}#tourSteps p{margin-bottom:12px}#tourSteps ul{margin:0;padding-left:20px}#tourSteps li{margin-bottom:8px}
+#tourSteps a{color:var(--acc)}
+</style>
+<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="tourH">
+  <div class="dh"><h2 id="tourH">How to use</h2><button class="x" type="button" data-close="tourOv" aria-label="Close">×</button></div>
+  <div id="tourSteps">
+    <section data-title="Just leave it open">
+      <p>Start the tracker, start the game, and play. It finds the MHUR window on its own.</p>
+      <p>Borderless works best. If it says the window is blank, switch the game from full screen to borderless in its display settings.</p>
+      <p>Closing the window doesn't stop it. It keeps running in the tray by the clock, and you can right-click it there to quit.</p>
+    </section>
+    <section data-title="Pick your character" hidden>
+      <p>Choose your character in the game like normal. The tracker reads who you picked and your two special tunings, then double-checks them once the match starts.</p>
+      <p>Wrong character? Press <b>Change</b> next to the name.</p>
+    </section>
+    <section data-title="Wait on the Rating tab" hidden>
+      <p>After the match, stay on the <b>Rating</b> tab for a few seconds. That's where your KOs, damage and time come from.</p>
+      <p>If you win, give it a bit longer. The confetti gets in the way.</p>
+    </section>
+    <section data-title="Check the odd one" hidden>
+      <p>If you skip the Rating tab, your damage and KOs still come from the match itself. Champion shows as N/A and doesn't count toward your win rate. Press <b>Edit</b> if you want to fill it in.</p>
+      <p>If it isn't sure about a number, the match waits under <b>matches to check</b> instead of being saved wrong. Fix the number and press Save.</p>
+      <p>Saved matches go on your billboard and your character pages. Use <b>Season</b> to see one season or one patch.</p>
+    </section>
+    <section data-title="If something's off" hidden>
+      <ul>
+        <li><b>Doesn't see the results:</b> use borderless, and make sure nothing is covering the game.</li>
+        <li><b>Match wasn't shared:</b> the line under Community says why. It needs your character, both tunings and the Rating tab. For Unranked it also has to see the lobby first.</li>
+        <li><b>Don't want to share:</b> press <b>Stop sharing</b> at the top. Your stats stay on your PC.</li>
+      </ul>
+      <p style="margin-top:12px">Still stuck? Ask in the <a href="https://discord.gg/9FhGVJVMa" target="_blank" rel="noopener noreferrer">Discord</a>.</p>
+    </section>
+  </div>
+  <div class="fa" style="margin-top:14px"><div><button class="btn pri" type="button" id="tourNext" data-a="tourNext">Next</button><button class="btn" type="button" id="tourBack" data-a="tourBack" hidden>Back</button></div><span class="sm mute" id="tourN"></span></div>
 </div>
 </div>
 

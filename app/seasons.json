@@ -1,0 +1,12 @@
+[
+  {"id": "s12", "name": "Season 12", "from": "2025-07-23", "patches": []},
+  {"id": "s13", "name": "Season 13", "from": "2025-09-24", "patches": []},
+  {"id": "s14", "name": "Season 14", "from": "2025-11-19", "patches": []},
+  {"id": "s15", "name": "Season 15", "from": "2026-01-21", "patches": []},
+  {"id": "s16", "name": "Season 16", "from": "2026-03-25", "patches": []},
+  {"id": "s17", "name": "Season 17", "from": "2026-05-27", "patches": []},
+  {"id": "s18", "name": "Season 18", "from": "2026-07-29", "patches": [["2026-07-29", "Season start"], ["2026-09-16", "Sep 16 patch"]]},
+  {"id": "s19", "name": "Season 19", "from": "2026-09-30", "patches": [["2026-09-30", "Season start"], ["2026-10-14", "Oct 14 patch"], ["2026-11-11", "Nov 11 patch"]]},
+  {"id": "s20", "name": "PLUS 1 (Season 20)", "from": "2026-11-25", "patches": [["2026-11-25", "Season start"], ["2026-12-09", "Dec 9 patch"]]},
+  {"id": "s21", "name": "PLUS 2", "from": "2027-01-27", "patches": []}
+]

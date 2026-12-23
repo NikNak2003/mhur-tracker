@@ -10,15 +10,27 @@ const { execFile, spawn } = require('child_process');
 const ocr = require('./ocr');
 const { createUpdater } = require('./updater');
 const policy=require('./desktop-policy.cjs');
+const versions=require('./versions.cjs');
 const ipcMain=policy.guard(rawIPC,()=>win);
 
 const MHUR_STEAM_APPID = '1607250';
 const ICON = path.join(__dirname, 'build', 'icon.ico');
 
-if (!app.requestSingleInstanceLock()) { app.quit(); return }
+// More than one copy on this PC: the newest one is the one that starts with Windows.
+const me = { path: process.execPath, version: app.getVersion(), installed: installed() };
+const newest = app.isPackaged && process.platform === 'win32'
+  ? versions.newest(path.join(app.getPath('userData'), 'newest-version.json'), me, app.getPath('temp')) : { ...me, mine: true };
+function openCopy(file, args) {
+  const p = spawn(file, args, { detached: true, stdio: 'ignore', cwd: path.dirname(file) });
+  p.on('error', e => console.warn('[start]', e.message)); p.unref();
+}
+if (process.argv.includes('--tray') && !newest.mine && !newest.temporary && versions.compare(newest.version, me.version) > 0) {
+  openCopy(newest.path, ['--tray']); app.quit(); return;
+}
+if (!app.requestSingleInstanceLock(me)) { app.quit(); return }
 if (app.isPackaged) app.setAppUserModelId('com.mhurtracker.app');
 
-let win = null;
+let win = null, tray = null, switchTo = null;
 const userDir = () => app.getPath('userData');
 const dataDir = () => path.join(userDir(), 'data');
 
@@ -33,7 +45,7 @@ function createWindow() {
   policy.protect(win,shell);
   if(app.isPackaged)policy.taskbar(win,ICON);
   win.loadFile(path.join(__dirname, 'app', 'index.html'));
-  require('./tray.cjs').install(require('electron'),win,ICON,focusWin,ipcMain);
+  tray=require('./tray.cjs').install(require('electron'),win,ICON,focusWin,ipcMain,updatedInTray(),newest);
   win.on('focus', () => win.flashFrame(false));
   win.on('closed', () => { win = null });
 }
@@ -248,10 +260,20 @@ ipcMain.handle('app:openData', () => shell.openPath(dataDir()));
 /* ---------------- updates ---------------- */
 // Checks GitHub for a newer release a few seconds after start and every 6 hours,
 // downloads the installer in the background, then installs it when you click
-// "Restart to update" or close the tracker. Turn it off in File > Update automatically.
+// "Restart to update", quit the tracker, or leave it in the tray with the game closed.
+// Turn it off in File > Update automatically.
 const updFile = () => path.join(userDir(), 'updates.json');
 const updPrefs = { auto: true };
-let updater = null, updTimer = null, updRestart = false;
+let updater = null, updTimer = null, updRetry = null, updRestart = false;
+// Set right before an update that runs from the tray, so the new version starts there too.
+const trayMark = () => path.join(userDir(), 'updated-in-tray');
+function updatedInTray() {
+  try { const at = fs.statSync(trayMark()).mtimeMs; fs.unlinkSync(trayMark()); return process.argv.includes('--updated') && Date.now() - at < 15 * 60000 } catch (e) { return false }
+}
+// The installer leaves its uninstaller next to the app. An unzipped copy has none and can't replace itself.
+function installed() {
+  try { return app.isPackaged && fs.readdirSync(path.dirname(process.execPath)).some(n => /^uninstall .*\.exe$/i.test(n)) } catch (e) { return false }
+}
 function sendUpd(s) { win && !win.isDestroyed() && win.webContents.send('update:state', s) }
 function loadUpdPrefs() { const v = readJson(updFile()); if (v && typeof v.auto === 'boolean') updPrefs.auto = v.auto }
 function startUpdates() {
@@ -259,12 +281,22 @@ function startUpdates() {
     version: app.getVersion(),
     fetch: (u, o) => net.fetch(u, o),
     dir: path.join(app.getPath('temp'), 'mhur-tracker-update'),
-    packaged: app.isPackaged,
-    launch: (f, args) => spawn(f, args, { detached: true, stdio: 'ignore' }).unref(),
-    onState: sendUpd,
+    packaged: installed(),
+    launch: (f, args) => { const p = spawn(f, args, { detached: true, stdio: 'ignore' }); p.on('error', e => console.warn('[update]', e.message)); p.unref() },
+    onState: updChanged,
     log: (...a) => console.log(...a)
   });
   if (updPrefs.auto) autoChecks(true);
+  setInterval(() => {
+    if (!updPrefs.auto || updRestart || updater.state().status !== 'ready' || !tray?.idle()) return;
+    try { fs.writeFileSync(trayMark(), '') } catch (e) { return }
+    updRestart = true; app.quit();
+  }, 60000);
+}
+function updChanged(s) {
+  sendUpd(s);
+  // No internet right after Windows starts is common. Try again soon, not in 6 hours.
+  if (s.status === 'error' && updPrefs.auto) { clearTimeout(updRetry); updRetry = setTimeout(() => updPrefs.auto && updater.check(), 10 * 60000) }
 }
 function autoChecks(on) {
   clearTimeout(updTimer); clearInterval(updTimer); updTimer = null;
@@ -278,14 +310,24 @@ function setAutoUpdate(on) {
 }
 async function manualCheck() {
   if (!updater) return;
-  const s = await updater.check();
+  const started = updater.check();
+  // Don't wait for a whole download before saying anything.
+  while (updater.state().status === 'checking') await new Promise(r => setTimeout(r, 150));
+  let s = updater.state();
+  if (!['downloading', 'ready'].includes(s.status)) s = await started;
   if (!win) return;
   if (s.status === 'latest') dialog.showMessageBox(win, { type: 'info', message: "You're up to date", detail: `Version ${app.getVersion()} is the newest version.` });
   else if (s.status === 'available') {
     const r = await dialog.showMessageBox(win, { type: 'info', message: `Version ${s.version} is out`, detail: 'Download it from the release page.', buttons: ['Open download page', 'Later'], defaultId: 0, cancelId: 1 });
     if (r.response === 0) shell.openExternal(s.page);
   } else if (s.status === 'error') dialog.showMessageBox(win, { type: 'warning', message: "Couldn't check for updates", detail: `${s.error}. Check your internet connection, or download the newest version from the GitHub page.` });
-  else sendUpd(s);
+  else {
+    sendUpd({ ...s, show: true });
+    if (s.status === 'ready') {
+      const r = await dialog.showMessageBox(win, { type: 'info', message: `Version ${s.version} is ready`, detail: 'The tracker closes for a moment while it installs.', buttons: ['Restart to update', 'Later'], defaultId: 0, cancelId: 1 });
+      if (r.response === 0) { updRestart = true; app.quit() }
+    } else dialog.showMessageBox(win, { type: 'info', message: `Version ${s.version} is downloading`, detail: "You'll see a bar at the top of the tracker when it's ready." });
+  }
 }
 ipcMain.handle('update:state', () => updater && updater.state());
 ipcMain.handle('update:check', () => updater ? updater.check() : null);
@@ -296,7 +338,15 @@ ipcMain.handle('update:install', () => {
 });
 
 /* ---------------- lifecycle ---------------- */
-app.on('second-instance', (_,argv)=>{if(!argv.includes('--tray'))focusWin()});
+app.on('second-instance', (_, argv, cwd, other) => {
+  // Opening a newer copy while this one sits in the tray switches over to it, unless a game is on.
+  if (app.isPackaged && other && typeof other.path === 'string' && /\.exe$/i.test(other.path) && !versions.samePath(other.path, me.path) &&
+      versions.compare(other.version, me.version) > 0 && fs.existsSync(other.path) && tray && !tray.busy()) {
+    switchTo = { path: other.path, args: argv.includes('--tray') ? ['--tray'] : [] };
+    app.quit(); return;
+  }
+  if (!argv.includes('--tray')) focusWin();
+});
 app.whenReady().then(() => {
   fs.mkdirSync(dataDir(), { recursive: true });
   dailyBackup();
@@ -304,6 +354,8 @@ app.whenReady().then(() => {
   try{
     share=require('./community.cjs').install(userDir(),ipcMain,require('electron').safeStorage,()=>readJson(fileOf('matches')),diagnostics);
   }catch(e){console.warn('[community]',e.message)}
+  const seasons=require('./seasons.cjs').reader(userDir(),(u,o)=>net.fetch(u,o));
+  ipcMain.handle('app:seasons',(_,online)=>seasons(online===true));
   loadUpdPrefs();
   buildMenu();
   session.defaultSession.setDisplayMediaRequestHandler(async (req, cb) => {
@@ -319,6 +371,7 @@ app.whenReady().then(() => {
 });
 app.on('will-quit', () => {
   ocr.stop();
+  if (switchTo) { app.releaseSingleInstanceLock(); openCopy(switchTo.path, switchTo.args); return }
   // A downloaded update installs on the way out: right away after "Restart to update",
   // or quietly when you close the tracker (if updating automatically is on).
   if (updater && (updRestart || updPrefs.auto)) updater.install(updRestart);

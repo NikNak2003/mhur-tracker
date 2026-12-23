@@ -19,6 +19,7 @@ function summary(rows){
     if(Array.isArray(r.rows?.support))sample.supportRows=Math.min(8,r.rows.support.length);
     if(Array.isArray(r.rows?.battle))sample.battleRows=Math.min(8,r.rows.battle.length);
     if(r.reread===true)sample.reread=true;
+    if(r.modeFrom==='match')sample.modeFrom=r.mode==='Ranked'?'lobby and rank badge':'lobby, no rank badge';
     const points=r.dmgRead?.P;
     if(Number.isSafeInteger(points)&&points>=0&&points<=99999)sample.initialDamagePoints=points;
     for(const [name,prefix] of fields){

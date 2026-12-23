@@ -2,7 +2,7 @@ const path=require('node:path');
 const {pathToFileURL}=require('node:url');
 const home=pathToFileURL(path.join(__dirname,'app','index.html')).href;
 const links=new Set(['https://mhur-tracker.rumble-stats.workers.dev/',
-  'https://ultrarumble.com/','https://ultrarumble.com/characters']);
+  'https://ultrarumble.com/','https://ultrarumble.com/characters','https://discord.gg/9FhGVJVMa']);
 
 function trusted(win,frame){
   return !!win&&!win.isDestroyed()&&!!frame&&frame===win.webContents.mainFrame&&
