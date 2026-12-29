@@ -2087,10 +2087,51 @@ function importBackup(o){
   if(!o||o.app!=='mhur-tracker'||!Array.isArray(o.matches))throw new Error("That file isn't a tracker backup.");
   const added=(o.state?.custom||[]).filter(c=>c&&c.id&&c.name&&!byId(c.id)).map(c=>({id:String(c.id),name:String(c.name).slice(0,60),alt:String(c.alt||'').slice(0,60),role:ROLES[c.role]?c.role:'A',side:'',soon:'',custom:true}));
   const ms=[];let skipped=0;
-  for(const m of o.matches.filter(valid).map(norm)){if(dupe(m,S.matches)||dupe(m,ms)){skipped++;continue}ms.push({id:String(m.id||newId()),char:m.char,mode:modeName(m.mode),win:m.win,kos:intOrNull(m.kos),dmg:intOrNull(m.dmg),rec:intOrNull(m.rec),secs:intOrNull(m.secs)||600,est:!!m.est,at:Number(m.at)||Date.now(),shots:Number(m.shots)||0,...(m.noResult===true?{noResult:true}:{}),...(m.timeline===true?{timeline:true}:{}),build:typeof m.build==='string'&&m.build.startsWith(m.char+'|')?m.build:null})}
+  for(const m of o.matches.filter(valid).map(norm)){
+    if(dupe(m,S.matches)||dupe(m,ms)){skipped++;continue}
+    const restored={id:String(m.id||newId()),char:m.char,mode:modeName(m.mode),win:m.win,kos:intOrNull(m.kos),dmg:intOrNull(m.dmg),rec:intOrNull(m.rec),secs:intOrNull(m.secs)||600,est:!!m.est,at:Number(m.at)||Date.now(),shots:Number(m.shots)||0,...(m.noResult===true?{noResult:true}:{}),...(m.timeline===true?{timeline:true}:{}),build:typeof m.build==='string'&&m.build.startsWith(m.char+'|')?m.build:null};
+    if(Number.isInteger(m.koAssists)&&m.koAssists>=0&&m.koAssists<=99)restored.koAssists=m.koAssists;
+    const performance=restorePerformance(m.performance,restored);
+    if(performance)restored.performance=performance;
+    ms.push(restored);
+  }
   const portraits={};for(const [k,v] of Object.entries(o.portraits||{}))if(okImg(v)&&!S.portraits[k])portraits[k]=v;
   const builds=o.builds&&typeof o.builds==='object'?{builds:Array.isArray(o.builds.builds)?o.builds.builds:[],spCustom:Array.isArray(o.builds.spCustom)?o.builds.spCustom:[],cur:o.state?.cur&&typeof o.state.cur==='object'?o.state.cur:{}}:null;
   return {ms,added,portraits,skipped,builds};
+}
+// Backups contain the saved HUD observations, not the live reader's state.
+// Check the full three-counter data, rather than the two-counter plot trace.
+function restorePerformance(p,m){
+  if(!p||p.char!==m.char||!Array.isArray(p.minutes)||!Array.isArray(p.changes)||p.changes.length>600)return;
+  const max=[Math.min(50000,m.dmg??50000),Math.min(40,m.kos??40),m.koAssists??99];
+  if(p.minutes.length&&!validMinutes(p.minutes,...max))return;
+  const point=row=>Array.isArray(row)&&row.length===3&&
+    Number.isSafeInteger(row[0])&&row[0]>=0&&
+    Number.isSafeInteger(row[1])&&row[1]>=0&&row[1]<3&&
+    Number.isSafeInteger(row[2])&&row[2]>=0&&row[2]<=max[row[1]];
+  const times=[-1,-1,-1],values=[-1,-1,-1];
+  if(p.initial!==undefined){
+    if(!Array.isArray(p.initial)||p.initial.length>3)return;
+    for(const row of p.initial){
+      if(!point(row)||times[row[1]]!==-1)return;
+      const [t,i,v]=row;
+      times[i]=t;values[i]=v;
+    }
+  }
+  let previous=-1;
+  for(const row of p.changes){
+    if(!point(row))return;
+    const [t,i,v]=row;
+    // Rounded seconds may coincide. Counters must still increase.
+    if(t<previous||t<times[i]||v<=values[i])return;
+    previous=times[i]=t;values[i]=v;
+  }
+  const restored={char:m.char,minutes:p.minutes.map(row=>row.slice()),changes:p.changes.map(row=>row.slice())};
+  if(p.initial!==undefined)restored.initial=p.initial.map(row=>row.slice());
+  if(Number.isInteger(p.deaths)&&p.deaths>=0&&p.deaths<=40)restored.deaths=p.deaths;
+  if(Number.isInteger(p.revives)&&p.revives>=0&&p.revives<=restored.deaths)restored.revives=p.revives;
+  if(Number.isInteger(p.lastAssists)&&p.lastAssists>=0&&p.lastAssists<=max[2])restored.lastAssists=p.lastAssists;
+  return restored;
 }
 $('#impBtn').onclick=async()=>{
   let f;try{f=await API.openFile({filters:[{name:'Tracker backup or CSV',extensions:['json','csv']}]})}catch(e){return toast("Couldn't open that file.")}
