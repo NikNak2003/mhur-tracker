@@ -828,7 +828,7 @@ function cleanBuild(b){
   const sp=[...new Set(b.sp.filter(x=>typeof x==='string'&&x))].slice(0,2);
   return {id:bKey(b.char,sp),char:b.char,sp,costume:String(b.costume||'').slice(0,80),pic:okImg(b.pic)?b.pic:'',hide:!!b.hide,at:Number(b.at)||Date.now(),src:b.src==='auto'?'auto':'hand'};
 }
-function applyBuilds(d){
+function applyBuilds(d,matches=S.matches){
   d=d||{};
   S.spCustom=Array.isArray(d.spCustom)?d.spCustom.filter(s=>s&&typeof s.id==='string'&&/^x-/.test(s.id)&&s.name).map(s=>({id:s.id,name:String(s.name).slice(0,60)})):[];
   const seen=new Set();S.builds=[];
@@ -836,7 +836,7 @@ function applyBuilds(d){
   // A match tagged with a build the file doesn't have (lost, or from an older backup): its tag says
   // which character and specials it was, so put the build back.
   let fixed=false;
-  for(const m of S.matches){
+  for(const m of matches){
     if(!m.build||buildOf(m.build))continue;
     const i=m.build.lastIndexOf('|'),rest=m.build.slice(i+1);
     if(i<1){m.build=null;continue}
@@ -846,11 +846,14 @@ function applyBuilds(d){
   return fixed;
 }
 // The build for these two specials (made if it's new). src: 'auto' when read from the game.
-function ensureBuild(char,sp,src){
+function ensureBuild(char,sp,src,persist=true){
   const id=bKey(char,[...new Set(sp)].slice(0,2));
   let b=buildOf(id);
-  if(!b){b=cleanBuild({char,sp,src});S.builds=[...S.builds,b];saveBuilds()}
-  else if(b.hide&&src==='auto'){b.hide=false;saveBuilds()}   // seen equipped again: show it again
+  if(!b){b=cleanBuild({char,sp,src});S.builds=[...S.builds,b];if(persist)saveBuilds()}
+  else if(b.hide&&src==='auto'){   // seen equipped again: show it again
+    b.hide=false;S.builds=[...S.builds];
+    if(persist)saveBuilds();
+  }
   return b.id;
 }
 function setCur(char,id){
@@ -1990,20 +1993,50 @@ $('#clearBtn').onclick=()=>{
   $('#clearList').innerHTML=li.map(t=>`<li>${esc(t)}</li>`).join('');
   open('clearOv');
 };
+// Queue the change itself, so a pending Undo finishes before an import
+// builds its first snapshot. A later failure must not overwrite that Undo.
+let historyWrite=Promise.resolve();
+function saveHistory(change){
+  historyWrite=historyWrite.catch(()=>{}).then(async()=>{
+    let before,next;
+    do{
+      before=S.matches;next=change(before);
+      await API.save('matches',next);
+    }while(S.matches!==before);   // a match was logged during the write
+    S.matches=next;
+  });
+  return historyWrite;
+}
 let clearing=false;
 async function clearAll(){
   if(clearing)return;clearing=true;close('clearOv');
   const snap={matches:S.matches.map(m=>({...m}))};
-  S.matches=[];ui.sel=null;
+  const ids=new Set(snap.matches.map(m=>m.id));
+  try{await saveHistory(ms=>ms.filter(m=>!ids.has(m.id)))}
+  catch(e){return saveErr(e)}
+  finally{clearing=false}
+  ui.sel=null;
   if(!$('#logOv').hidden)close('logOv');
   location.hash='tracker';render();
-  await Promise.all([saveMatches(),saveState()]);
-  clearing=false;
   toast('Match data cleared.',{label:'Undo',fn:()=>restoreAll(snap)});
 }
 async function restoreAll(snap){
-  S.matches=snap.matches;render();
-  await Promise.all([saveMatches(),saveState()]);
+  if(clearing)return;clearing=true;
+  try{
+    await saveHistory(ms=>{
+      const ids=new Set(ms.map(m=>m.id));
+      return [...snap.matches.filter(m=>!ids.has(m.id)),...ms];
+    });
+  }catch(e){
+    // Keep Undo available after the error toast expires.
+    setStatus('Undo failed. ',true);
+    const retry=document.createElement('button');
+    retry.type='button';retry.className='link';retry.textContent='Retry Undo';
+    retry.onclick=()=>restoreAll(snap);
+    $('#saveStatus').append(retry);
+    return saveErr(e);
+  }finally{clearing=false}
+  setStatus('Saved on this PC');render();
   toast('Your matches are back.');
 }
 
@@ -2079,7 +2112,7 @@ function buildFromCsv(char,text,costume){
   const sp=/^no special tunings$/i.test(text)?[]:text.split(/\s*\+\s*/).filter(Boolean).slice(0,2).map(n=>{
     const k=n.toLowerCase(),s=[...SPX,...S.spCustom].find(x=>x.name.toLowerCase()===k);if(s)return s.id;
     const id='x-'+slug(n);if(!spById(id))S.spCustom=[...S.spCustom,{id,name:n.slice(0,60)}];return id});
-  const id=ensureBuild(char,sp,'hand'),b=buildOf(id);
+  const id=ensureBuild(char,sp,'hand',false),b=buildOf(id);
   if(costume&&!b.costume)b.costume=costume.slice(0,80);
   return id;
 }
@@ -2092,27 +2125,78 @@ function importBackup(o){
   const builds=o.builds&&typeof o.builds==='object'?{builds:Array.isArray(o.builds.builds)?o.builds.builds:[],spCustom:Array.isArray(o.builds.spCustom)?o.builds.spCustom:[],cur:o.state?.cur&&typeof o.state.cur==='object'?o.state.cur:{}}:null;
   return {ms,added,portraits,skipped,builds};
 }
+// Rebuild from the latest data if another edit queued a write to the same file.
+async function saveImportPart(key,prepare){
+  let before,next,fields;
+  do{
+    before={...S};next=prepare();
+    if(!next)return;
+    const body=key==='state'?{...stBody(),...next}:key==='portraits'?next.portraits:next;
+    fields=Object.keys(key==='state'?body:next);
+    await API.save(key,body);
+  }while(fields.some(k=>S[k]!==before[k]));
+  Object.assign(S,next);
+}
+function prepareImportBuilds(r){
+  const before={builds:S.builds,spCustom:S.spCustom};
+  // Builds: tags from a CSV's build column, or the builds a backup file carries.
+  let nb=0;
+  if(r.csvBuilds?.length){
+    S.builds=S.builds.map(b=>({...b}));
+    const keep=new Set(r.ms);
+    for(const [m,bn,cos] of r.csvBuilds)if(keep.has(m))m.build=buildFromCsv(m.char,bn,cos);
+  }
+  if(r.builds){
+    for(const s of r.builds.spCustom||[])if(s&&/^x-/.test(s.id)&&s.name&&!spById(s.id))S.spCustom=[...S.spCustom,{id:s.id,name:String(s.name).slice(0,60)}];
+    for(const b of (r.builds.builds||[]).map(cleanBuild))if(b&&!buildOf(b.id)){S.builds=[...S.builds,b];nb++}
+  }
+  const fixed=r.ms.length&&applyBuilds({builds:S.builds,spCustom:S.spCustom},r.ms);
+  const builds={builds:S.builds,spCustom:S.spCustom};
+  Object.assign(S,before);
+  return {nb,builds:r.csvBuilds?.length||r.builds||fixed?builds:null};
+}
 $('#impBtn').onclick=async()=>{
   let f;try{f=await API.openFile({filters:[{name:'Tracker backup or CSV',extensions:['json','csv']}]})}catch(e){return toast("Couldn't open that file.")}
   if(!f)return;
   let r;
   try{r=/\.json$/i.test(f.name)?importBackup(JSON.parse(f.text)):importCsv(f.text)}
   catch(e){return toast(e instanceof SyntaxError?"That file isn't a tracker backup.":e.message)}
-  const np=Object.keys(r.portraits).length;
+  let np=Object.keys(r.portraits).length;
   if(!r.ms.length&&!np&&!r.added.length&&!(r.builds?.builds||[]).some(b=>b&&!buildOf(cleanBuild(b)?.id)))return toast(r.skipped?`Nothing new: all ${r.skipped} matches are already here.`:'Nothing to add from that file.');
-  if(r.added.length){S.custom=[...S.custom,...r.added];saveState()}
-  // Builds: tags from a CSV's build column, or the builds a backup file carries.
+  const button=$('#impBtn');if(button.disabled)return;
+  const history=S.matches,images=S.portraits;
   let nb=0;
-  if(r.csvBuilds?.length){const keep=new Set(r.ms);for(const [m,bn,cos] of r.csvBuilds)if(keep.has(m))m.build=buildFromCsv(m.char,bn,cos);saveBuilds()}
-  if(r.builds){
-    for(const s of r.builds.spCustom||[])if(s&&/^x-/.test(s.id)&&s.name&&!spById(s.id))S.spCustom=[...S.spCustom,{id:s.id,name:String(s.name).slice(0,60)}];
-    for(const b of (r.builds.builds||[]).map(cleanBuild))if(b&&!buildOf(b.id)){S.builds=[...S.builds,b];nb++}
-    for(const [k,v] of Object.entries(r.builds.cur||{}))if(!S.cur[k]&&buildOf(v))S.cur={...S.cur,[k]:v};
-    saveBuilds();saveState();
-  }
-  if(r.ms.length){S.matches=[...S.matches,...r.ms];if(applyBuilds({builds:S.builds,spCustom:S.spCustom}))saveBuilds();saveMatches()}
-  if(np){S.portraits={...S.portraits,...r.portraits};savePortraits()}
+  // Save matches last so a retry won't mistake unsaved matches for duplicates.
+  button.disabled=true;
+  try{
+    if(r.added.length||r.builds)await saveImportPart('state',()=>{
+      const cur={...S.cur},ids=new Set(r.builds?.builds.map(b=>cleanBuild(b)?.id));
+      for(const [k,v] of Object.entries(r.builds?.cur||{}))if(!cur[k]&&(buildOf(v)||ids.has(v)))cur[k]=v;
+      return {custom:[...S.custom,...r.added],cur};
+    });
+    await saveImportPart('builds',()=>{
+      const plan=prepareImportBuilds(r);
+      nb=plan.nb;
+      return plan.builds;
+    });
+    if(np)await saveImportPart('portraits',()=>{
+      const portraits={...S.portraits};np=0;
+      for(const [k,v] of Object.entries(r.portraits))if(portraits[k]===images[k]){portraits[k]=v;np++}
+      return {portraits};
+    });
+    if(r.ms.length){
+      const pending=r.ms;
+      await saveHistory(ms=>{
+        // Undo or a new match may have changed the history since the file was read.
+        r.ms=ms===history?pending:pending.filter(m=>!dupe(m,ms));
+        return [...ms,...r.ms];
+      });
+      r.skipped+=pending.length-r.ms.length;
+    }
+  }catch(e){render();return saveErr(e)}
+  finally{button.disabled=false}
   render();
+  if(!r.ms.length&&!np&&!nb&&!r.added.length&&r.skipped)return toast(`Nothing new: all ${r.skipped} matches are already here.`);
   const bits=[`Added ${r.ms.length} ${r.ms.length===1?'match':'matches'}`];if(nb)bits.push(`${nb} ${nb===1?'build':'builds'}`);if(np)bits.push(`${np} ${np===1?'portrait':'portraits'}`);if(r.added.length)bits.push(`${r.added.length} added ${r.added.length===1?'character':'characters'}`);
   toast(bits.join(', ')+(r.skipped?`. Skipped ${r.skipped} already here.`:'.'));
 };
