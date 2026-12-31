@@ -168,6 +168,8 @@ The [community stats website](https://mhur-tracker.rumble-stats.workers.dev) sho
 
 Rankings account for how many matches a character has, so two lucky wins can't put someone on top. The site is brand new, so the more people share, the better the stats get. **How stats work** at the bottom of the site explains every number.
 
+For request and response examples, see the [Community API reference (OpenAPI 3.1)](openapi.yaml).
+
 **How sharing works:**
 
 - **It's on by default.** The tracker connects to the website by itself. You don't need an account, and nothing about you (no name, no Steam account) is sent: each install gets an anonymous ID.

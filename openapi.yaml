@@ -1,0 +1,744 @@
+openapi: 3.1.1
+info:
+  title: MHUR Tracker Community API
+  version: '0.1.0'
+  description: |
+    Public statistics, reporting and desktop sharing for My Hero Ultra Rumble.
+    The website and anonymous reads inform the statistics and roster schemas.
+    Desktop operations follow community.cjs and roster.cjs at revision
+    400261df811ea5f8b5fc14d79bcfc85a933a1e78. Headers, upload limits and
+    failure handling describe client behavior. Server validation may vary.
+    The document version tracks this reference. The desktop sends its own sharing
+    version in x-lab-version. Examples are synthetic. Moderator tools are outside this reference.
+servers:
+  - url: https://mhur-tracker.rumble-stats.workers.dev
+tags:
+  - name: Reference
+    description: Resolve battle styles, special tunings and artwork.
+  - name: Community
+    description: Browse player results and report issues.
+  - name: Desktop
+    description: Pair a device, share verified results and withdraw them.
+paths:
+  /catalog.json:
+    get:
+      tags: [Reference]
+      summary: Look up the base catalog and interface icons
+      operationId: getCatalog
+      security: []
+      responses:
+        '200':
+          description: Maps keyed by battle style ID, tuning ID and icon name.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Catalog' }
+  /api/roster:
+    get:
+      tags: [Reference]
+      summary: Read the season roster
+      operationId: getRoster
+      security: []
+      responses:
+        '200':
+          description: Merge entries into the base catalog by ID.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Roster' }
+  /api/roster/{asset}:
+    get:
+      tags: [Reference]
+      summary: Download roster artwork
+      operationId: getRosterAsset
+      security: []
+      parameters:
+        - name: asset
+          in: path
+          required: true
+          description: Use the art, hud or icon key from a roster entry.
+          schema: { type: string }
+          example: ur-12-skill
+      responses:
+        '2XX':
+          description: The desktop client reads PNG bytes.
+          content:
+            image/png: {}
+  /api/stats:
+    get:
+      tags: [Community]
+      summary: Browse community results and performance trends
+      operationId: getStats
+      security: []
+      description: |
+        With no filters, the observed response covered 14 days in All mode.
+        Choose season or days. For example, use /api/stats?season=current&mode=Ranked
+        or /api/stats?days=7&mode=Unranked&size=3. The first response includes
+        recent results. Repeat the filters with recentPage=2 and the original
+        before value to get just the next page. Keep that value for subsequent
+        pages. Divide the selected character's n by pageSize and round up for
+        the page count. With no style selected, use all.n as the numerator.
+      parameters:
+        - name: season
+          in: query
+          description: Use current or an ID from seasons.
+          schema: { type: string }
+          example: current
+        - name: days
+          in: query
+          description: Rolling window in days.
+          schema: { type: integer, enum: [7, 14, 30] }
+          example: 7
+        - name: mode
+          in: query
+          description: Queue selection. The website starts in Ranked.
+          schema: { type: string, enum: [All, Ranked, Unranked] }
+          example: Ranked
+        - name: tier
+          in: query
+          description: Ranked tier. An empty value selects all ranks.
+          allowEmptyValue: true
+          schema: { type: string, enum: ['', Beginner, Amateur, Pro, Expert, Ace] }
+        - name: size
+          in: query
+          description: Unranked team size. An empty value selects all sizes.
+          allowEmptyValue: true
+          schema: { type: string, enum: ['', '1', '2', '3'] }
+        - name: style
+          in: query
+          description: Battle style ID for recent results, tuning statistics and timeline. Empty selects all styles.
+          allowEmptyValue: true
+          schema: { type: string }
+          example: deku
+        - name: recentPage
+          in: query
+          description: One-based page number. Send with before.
+          schema: { type: integer, minimum: 1 }
+          example: 2
+        - name: before
+          in: query
+          description: Copy the first response's cutoff in Unix milliseconds.
+          schema: { type: integer, format: int64 }
+          example: 1735689600000
+      responses:
+        '200':
+          description: Full statistics or a page containing only recent results.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Statistics'
+                  - $ref: '#/components/schemas/RecentPage'
+  /api/proof/{id}:
+    get:
+      tags: [Community]
+      summary: View the public Battle and Support panels
+      operationId: getProof
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Use recent[].id when proof is 1.
+          schema: { $ref: '#/components/schemas/PublicId' }
+      responses:
+        '200':
+          description: Public result image.
+          content:
+            image/webp: {}
+    put:
+      tags: [Desktop]
+      summary: Publish cropped Battle and Support panels
+      operationId: putProof
+      security: [{ Device: [] }]
+      parameters:
+        - $ref: '#/components/parameters/UploadId'
+        - $ref: '#/components/parameters/Lab'
+        - $ref: '#/components/parameters/Version'
+      description: |
+        The desktop client queues 32 to 220000 bytes. Send only the public panels.
+        On 410, 415 or 422 the client queues withdrawal using the original submission ID.
+        It retries other failures.
+      requestBody:
+        required: true
+        content:
+          image/webp: {}
+      responses:
+        '2XX':
+          description: The client marks the match as published.
+        default:
+          description: The client checks the status and ignores the response body.
+  /api/hud/{id}:
+    put:
+      tags: [Desktop]
+      summary: Attach optional evidence for moderators
+      operationId: putHud
+      security: [{ Device: [] }]
+      parameters:
+        - $ref: '#/components/parameters/UploadId'
+        - $ref: '#/components/parameters/Lab'
+        - $ref: '#/components/parameters/Version'
+      description: |
+        After public proof succeeds, send the cropped portrait, tuning icons, levels
+        and rank badge for moderator review. The client queues 32 to 32768 bytes.
+        It drops this evidence on 403, 404, 409, 410, 413, 415 or 422 and retries
+        other failures independently.
+      requestBody:
+        required: true
+        content:
+          image/webp: {}
+      responses:
+        '2XX':
+          description: The client clears the pending evidence.
+        default:
+          description: The client checks the status and ignores the response body.
+  /api/reports:
+    post:
+      tags: [Community]
+      summary: Report a public result for review
+      operationId: reportMatch
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Lab'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, reason]
+              properties:
+                id: { $ref: '#/components/schemas/PublicId' }
+                reason: { type: string, description: Choose a value from the statistics reasons list. }
+            example:
+              id: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+              reason: Wrong damage
+      responses:
+        '2XX':
+          description: Report submitted.
+        default:
+          description: The website displays the error message when available.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: string }
+  /api/device:
+    post:
+      tags: [Desktop]
+      summary: Pair a new installation
+      operationId: createDevice
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Lab'
+        - $ref: '#/components/parameters/Version'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, maxProperties: 0 }
+            example: {}
+      responses:
+        '2XX':
+          description: Store the token securely and use it for authenticated desktop requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token]
+                properties:
+                  token: { type: string, pattern: '^[a-f0-9]{64}$', readOnly: true }
+        default:
+          description: Pairing failed. The desktop client suggests retrying in a minute.
+  /api/version:
+    get:
+      tags: [Desktop]
+      summary: Check the sharing version and device identity
+      operationId: getVersion
+      security: [{ Device: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Lab'
+        - $ref: '#/components/parameters/Version'
+      description: The client stops sharing if the version differs or the account changes.
+      responses:
+        '2XX':
+          description: Expected sharing version and stable account identifier.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, account]
+                properties:
+                  version: { type: string, example: 1.5.2-community.4 }
+                  account: { type: string, pattern: '^[a-f0-9]{64}$', description: Key used to derive submission IDs. }
+        default:
+          description: The desktop client stops the connection attempt.
+  /api/v1/matches:
+    parameters:
+      - $ref: '#/components/parameters/Lab'
+      - $ref: '#/components/parameters/Version'
+    post:
+      tags: [Desktop]
+      summary: Submit a verified result for publication
+      operationId: submitMatch
+      security: [{ Device: [] }]
+      description: |
+        After version and identity checks, send the confirmed match and keep its
+        submission ID for withdrawal. Use the returned ID to upload proof, then
+        optional HUD evidence. Local edits leave the submitted snapshot intact.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Submission' }
+            example:
+              id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+              at: 20089
+              character: deku
+              mode: Ranked
+              win: true
+              kos: 2
+              damage: 1800
+              recovery: 120
+              seconds: 360
+              pair: [annihilation, willpower]
+              duration: null
+              client: 1.5.2-community.4
+              quality: auto-consensus
+              tier: Pro
+              trace: [[0, 0, 0], [30, 0, 180], [50, 1, 1]]
+              timeline: [[0, 0, 0, null], [1, 180, 1, null]]
+      responses:
+        '2XX':
+          description: Receipt for the image uploads.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { $ref: '#/components/schemas/PublicId' }
+        default:
+          $ref: '#/components/responses/SyncFailure'
+    delete:
+      tags: [Desktop]
+      summary: Withdraw a previously submitted result
+      operationId: withdrawMatch
+      security: [{ Device: [] }]
+      description: The desktop sends a JSON body on DELETE. Preserve it through proxies and client libraries.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: { $ref: '#/components/schemas/SubmissionId' }
+            example:
+              id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+      responses:
+        '2XX':
+          description: The desktop clears the pending withdrawal.
+        default:
+          $ref: '#/components/responses/SyncFailure'
+components:
+  securitySchemes:
+    Device:
+      type: http
+      scheme: bearer
+      description: Use the token returned by device pairing.
+  parameters:
+    Lab:
+      name: x-rumble-lab
+      in: header
+      required: true
+      schema: { type: string, const: '1' }
+    Version:
+      name: x-lab-version
+      in: header
+      required: true
+      description: Desktop sharing protocol version.
+      schema: { type: string, example: 1.5.2-community.4 }
+    UploadId:
+      name: id
+      in: path
+      required: true
+      description: Use the ID returned by submitMatch.
+      schema: { $ref: '#/components/schemas/PublicId' }
+  responses:
+    SyncFailure:
+      description: |
+        The desktop treats 409, 410 and 422 as terminal declines. It shows a
+        restriction message for 403 and backs off on that and other failures.
+  schemas:
+    PublicId:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+      description: Server result ID for image paths and reports.
+    SubmissionId:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+      description: Lowercase HMAC-SHA256 of the local match ID keyed by the account string. Keep for withdrawal.
+    Catalog:
+      type: object
+      required: [chars, specials, icons]
+      properties:
+        chars:
+          type: object
+          additionalProperties:
+            type: object
+            required: [name, style, role]
+            properties:
+              name: { type: string }
+              style: { type: string }
+              role: { type: string }
+        specials:
+          type: object
+          additionalProperties:
+            type: object
+            required: [name]
+            properties:
+              name: { type: string }
+        icons:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: array
+              minItems: 2
+              maxItems: 2
+              prefixItems:
+                - { type: string, description: SVG element name }
+                - { type: object, description: SVG attributes }
+    Roster:
+      type: object
+      required: [schema, checked, entries]
+      properties:
+        schema: { type: integer, const: 1 }
+        checked: { type: integer, format: int64, description: Last check in Unix milliseconds. }
+        attempted: { type: integer, format: int64, description: Last attempt in Unix milliseconds. }
+        entries:
+          type: array
+          items:
+            type: object
+            required: [id, release]
+            properties:
+              key: { type: string }
+              id: { type: string, description: Battle style ID. }
+              name: { type: string }
+              style: { type: string }
+              role: { type: string }
+              side: { type: string, enum: [H, V] }
+              release: { type: integer, format: int64, description: Unix milliseconds. }
+              skill: { type: string, description: Special tuning ID. }
+              tuning: { type: string, description: Special tuning display name. }
+              art: { type: string }
+              hud: { type: string }
+              icon: { type: string }
+    Statistics:
+      type: object
+      description: |
+        Each match counts one contributed player result. The style filter scopes
+        recent matches, tunings, pairs and tagged results. Character rows and
+        overall totals cover the broader selection. A style can add a timeline
+        and restrict phase breakdowns to the selected character.
+      required: [start, days, mode, style, all, tagged, characters, tunings, pairs,
+        admin, reasons, recent, pageSize, before, version, season, period, seasons]
+      properties:
+        start: { type: integer, description: First UTC day counted from the Unix epoch. }
+        days: { type: integer, description: Length of the returned window in days. }
+        mode: { type: string, enum: [All, Ranked, Unranked] }
+        style: { type: string, description: Selected style ID or an empty string. }
+        all: { $ref: '#/components/schemas/Aggregate' }
+        tagged:
+          $ref: '#/components/schemas/Aggregate'
+          description: Matches with a complete special tuning pair.
+        characters:
+          type: array
+          items: { $ref: '#/components/schemas/Aggregate' }
+        tunings:
+          type: array
+          description: Each complete pair contributes to both individual tunings.
+          items: { $ref: '#/components/schemas/Aggregate' }
+        pairs:
+          type: array
+          items: { $ref: '#/components/schemas/Aggregate' }
+        timeline: { $ref: '#/components/schemas/Timeline' }
+        admin: { type: boolean }
+        reasons:
+          type: array
+          description: Report choices accepted by the website.
+          items: { type: string }
+        recent: { $ref: '#/components/schemas/Results' }
+        pageSize: { type: integer, example: 10 }
+        before: { type: integer, format: int64, description: Pagination cutoff in Unix milliseconds. }
+        version: { type: string, description: Community sharing version. }
+        season: { $ref: '#/components/schemas/Roster' }
+        period: { type: [string, 'null'], description: Resolved season ID or null for a day window. }
+        seasons:
+          type: array
+          description: The site treats the first entry as the current season.
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id: { type: string, example: s20 }
+              name: { type: string }
+    RecentPage:
+      type: object
+      required: [recent]
+      additionalProperties: false
+      properties:
+        recent: { $ref: '#/components/schemas/Results' }
+      example:
+        recent:
+          - id: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+            proof: 1
+            at: 20089
+            character: deku
+            mode: Ranked
+            win: 1
+            kos: 2
+            koAssists: null
+            deaths: 0
+            revives: 0
+            damage: 1800
+            recovery: 120
+            seconds: 360
+            duration: null
+            pair: annihilation+willpower
+            tier: Pro
+            teamSize: null
+            trace: [[0, 0, 0], [30, 0, 180], [50, 1, 1]]
+            lives: null
+            minutesAgo: 15
+    Results:
+      type: array
+      items: { $ref: '#/components/schemas/Result' }
+    Result:
+      type: object
+      description: A published result. Null indicates unavailable data. A measured zero is meaningful.
+      required: [id, proof, at, character, mode, win, kos, koAssists, deaths, revives,
+        damage, recovery, seconds, duration, pair, tier, teamSize, trace, lives, minutesAgo]
+      properties:
+        id: { $ref: '#/components/schemas/PublicId' }
+        proof: { type: integer, enum: [0, 1], description: 1 indicates a public image. }
+        at: { type: integer, description: UTC day since the Unix epoch. }
+        character: { type: string, description: Battle style ID. }
+        mode: { $ref: '#/components/schemas/Mode' }
+        win: { type: [integer, 'null'], enum: [0, 1, null], description: 1 for a win and 0 for a loss. }
+        kos: { $ref: '#/components/schemas/Counter' }
+        koAssists: { $ref: '#/components/schemas/Counter' }
+        deaths: { $ref: '#/components/schemas/Counter' }
+        revives: { $ref: '#/components/schemas/Counter' }
+        damage: { $ref: '#/components/schemas/Counter' }
+        recovery: { $ref: '#/components/schemas/Counter' }
+        seconds: { $ref: '#/components/schemas/Counter', description: Survival time in seconds. }
+        duration: { type: [number, 'null'], description: Match duration. Public samples showed null. }
+        pair: { type: [string, 'null'], description: Two tuning IDs joined with +. Empty means no tunings. Null means unknown. }
+        tier: { type: [string, 'null'] }
+        teamSize: { type: [integer, 'null'] }
+        trace:
+          oneOf:
+            - $ref: '#/components/schemas/Trace'
+            - type: 'null'
+        lives:
+          type: [array, 'null']
+          description: Alternating deaths and revives from the first HUD reading.
+          items:
+            type: array
+            minItems: 2
+            maxItems: 2
+            prefixItems:
+              - { type: integer, description: Elapsed seconds. }
+              - { type: integer, enum: [0, 1], description: 0 for death and 1 for revival. }
+        minutesAgo: { type: [integer, 'null'], description: Minutes since sharing when available. }
+    Counter:
+      type: [integer, 'null']
+      description: A recorded count or null when unavailable.
+    Average:
+      type: [number, 'null']
+      description: Mean over measured observations or null without a sample.
+    Mode:
+      type: string
+      enum: [Ranked, Unranked]
+    Aggregate:
+      type: object
+      description: Rates use percentages. Means use only matches with that measurement.
+      required: [id, n, alive, timed, players, wins, losses, win, low, high, deaths,
+        deathMatches, avgDeaths, revives, avgRevives, eligible, pick, assistMatches,
+        koAssists, kos, damage, recovery, seconds]
+      properties:
+        id: { type: string, description: 'Overall or tagged group, style ID, tuning ID or plus-joined pair.' }
+        n: { type: integer, description: Player results. }
+        alive: { type: [number, 'null'], description: Mean percentage of match time alive when both times are recorded. }
+        timed: { type: integer, description: Results with timing data for alive. }
+        players: { type: integer, description: Distinct paired installations. }
+        wins: { type: integer }
+        losses: { type: integer }
+        win: { type: [number, 'null'], description: Win percentage. }
+        low: { type: [number, 'null'], description: Lower 95% Wilson bound in percent. }
+        high: { type: [number, 'null'], description: Upper win rate bound in percent. }
+        deaths: { $ref: '#/components/schemas/Counter' }
+        deathMatches: { type: integer, description: Sample size for deaths and revives. }
+        avgDeaths: { $ref: '#/components/schemas/Average' }
+        revives: { $ref: '#/components/schemas/Counter' }
+        avgRevives: { $ref: '#/components/schemas/Average' }
+        eligible: { type: boolean, description: Ranking eligibility. }
+        pick: { type: [number, 'null'], description: Share of the relevant sample in percent. }
+        assistMatches: { type: integer, description: Sample size for KO assists. }
+        koAssists: { $ref: '#/components/schemas/Average' }
+        kos: { $ref: '#/components/schemas/Average' }
+        damage: { $ref: '#/components/schemas/Average' }
+        recovery: { $ref: '#/components/schemas/Average' }
+        seconds: { $ref: '#/components/schemas/Average', description: Mean survival time in seconds. }
+        series:
+          type: array
+          description: Daily totals beginning on start. Overall, tagged and character rows include these.
+          items: { $ref: '#/components/schemas/DailyTotals' }
+        phases:
+          type: array
+          description: Per-minute gains from consecutive HUD readings for a battle style.
+          items:
+            type: object
+            required: [id, n, minutes, damage, kos]
+            properties:
+              id: { type: string, enum: [early, mid, late], description: 'Starting minutes 0-4, 5-9 and 10 onward.' }
+              n: { type: integer, description: Contributing results. }
+              minutes: { type: integer, description: Usable minute intervals. }
+              damage: { $ref: '#/components/schemas/Average' }
+              kos: { $ref: '#/components/schemas/Average' }
+    DailyTotals:
+      type: array
+      description: Daily counts and sums in chart order.
+      minItems: 11
+      maxItems: 11
+      prefixItems:
+        - { type: integer, description: Matches }
+        - { type: integer, description: Wins }
+        - { type: integer, description: KOs }
+        - { type: integer, description: Damage }
+        - { type: integer, description: Survival seconds }
+        - { type: integer, description: Recovery points }
+        - { type: integer, description: KO assists }
+        - { type: integer, description: Matches with assists measured }
+        - { type: integer, description: Deaths }
+        - { type: integer, description: Revives }
+        - { type: integer, description: Matches with deaths measured }
+      examples:
+        - [2, 1, 5, 3000, 700, 120, 1, 2, 1, 0, 2]
+    Timeline:
+      type: object
+      required: [matches, points, milestones]
+      properties:
+        matches: { type: integer, description: Results with minute observations. }
+        points:
+          type: array
+          items:
+            type: array
+            description: Minute, damage, KOs and KO assists. Each counter has its own sample size.
+            minItems: 4
+            maxItems: 4
+            prefixItems:
+              - { type: integer }
+              - { $ref: '#/components/schemas/Reading' }
+              - { $ref: '#/components/schemas/Reading' }
+              - { $ref: '#/components/schemas/Reading' }
+        milestones:
+          type: array
+          items:
+            type: array
+            description: Rounded mean elapsed seconds, cumulative KO count and sample size.
+            minItems: 3
+            maxItems: 3
+            items: { type: integer }
+    Reading:
+      type: array
+      description: Mean cumulative value and observation count.
+      minItems: 2
+      maxItems: 2
+      prefixItems:
+        - { $ref: '#/components/schemas/Average' }
+        - { type: integer }
+    Trace:
+      type: array
+      description: |
+        Cumulative counter changes since the first HUD reading, in time order.
+        For each counter, seconds and values strictly increase. Values stay
+        within the final match totals. The desktop sends up to 602 rows.
+      minItems: 1
+      maxItems: 602
+      items:
+        type: array
+        minItems: 3
+        maxItems: 3
+        prefixItems:
+          - { type: integer, minimum: 0, maximum: 3600, description: Elapsed seconds. }
+          - { type: integer, enum: [0, 1], description: 0 for damage and 1 for KOs. }
+          - { type: integer, minimum: 0, description: Cumulative value. }
+    Submission:
+      type: object
+      description: |
+        These constraints describe the desktop sender. It includes optional
+        counters only when confirmed. Deaths equal revives or exceed them by one.
+      dependentRequired:
+        deaths: [revives]
+        revives: [deaths]
+      if:
+        properties:
+          mode: { const: Ranked }
+      then:
+        properties:
+          teamSize: false
+      else:
+        properties:
+          tier: false
+      required: [id, at, character, mode, win, kos, damage, recovery, seconds, pair, duration, client, quality]
+      properties:
+        id: { $ref: '#/components/schemas/SubmissionId' }
+        at: { type: integer, description: UTC day since the Unix epoch. }
+        character: { type: string, description: Battle style ID. }
+        mode: { $ref: '#/components/schemas/Mode' }
+        win: { type: boolean }
+        kos: { type: integer, minimum: 0 }
+        damage: { type: integer, minimum: 0 }
+        recovery: { type: integer, minimum: 0, description: Teammates Recovered points. }
+        seconds: { type: integer, minimum: 1, description: Survival time in seconds. }
+        pair:
+          type: array
+          description: Sorted tuning IDs. Send an empty array for verified empty slots.
+          uniqueItems: true
+          items: { type: string }
+          oneOf:
+            - maxItems: 0
+            - minItems: 2
+              maxItems: 2
+        duration: { type: 'null' }
+        client: { type: string, description: Same version as x-lab-version. }
+        quality: { type: string, const: auto-consensus }
+        deaths: { type: integer, minimum: 0, maximum: 40 }
+        revives: { type: integer, minimum: 0, maximum: 40 }
+        koAssists: { type: integer, minimum: 0, maximum: 99 }
+        trace: { $ref: '#/components/schemas/Trace' }
+        timeline:
+          type: array
+          description: |
+            Minutes increase strictly. Every row includes at least one measured
+            counter. Each cumulative counter can stay level or rise up to its
+            final total. The client uses 99 as the assist ceiling when the
+            final assist count is unavailable.
+          minItems: 1
+          maxItems: 61
+          items:
+            type: array
+            minItems: 4
+            maxItems: 4
+            prefixItems:
+              - { type: integer, minimum: 0, maximum: 60, description: Elapsed minute. }
+              - { $ref: '#/components/schemas/Counter', minimum: 0, description: Damage. }
+              - { $ref: '#/components/schemas/Counter', minimum: 0, description: KOs. }
+              - { $ref: '#/components/schemas/Counter', minimum: 0, maximum: 99, description: KO assists. }
+            contains: { type: integer }
+            minContains: 2
+        tier: { type: string, description: Ranked tier. }
+        teamSize: { type: integer, enum: [1, 2, 3], description: Unranked team size. }
